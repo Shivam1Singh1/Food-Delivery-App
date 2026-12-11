@@ -5,6 +5,22 @@ import { assets } from '../../assets/assets';
 import { api, errorMessage } from '../../api/client';
 import useConfig from '../../hooks/useConfig';
 
+/*
+ * Refund state as the admin sees it. "Refunded" is reserved for a refund
+ * Stripe has actually confirmed; anything still in flight reads as processing.
+ */
+const REFUND_TEXT = {
+    pending: 'Refund processing',
+    succeeded: 'Refunded',
+    failed: 'Refund failed',
+};
+
+const REFUND_TONE = {
+    pending: 'badge-warning',
+    succeeded: 'badge-success',
+    failed: 'badge-danger',
+};
+
 const STATUS_TONE = {
     'Order Placed': 'badge-info',
     'Food Processing': 'badge-warning',
@@ -53,16 +69,15 @@ const Orders = () => {
         if (!status || status === order.status) return;
 
         /*
-         * Cancelling stops the kitchen but does not move any money. Refunds are
-         * not wired up yet, so the admin has to be told the charge is still
-         * live. The select is controlled, so declining here simply leaves it
-         * showing the real status.
+         * Cancelling now refunds through Stripe on the server, so the warning
+         * says what will actually happen. The select is controlled, so
+         * declining here simply leaves it showing the real status.
          */
         if (status === 'Cancelled') {
             const confirmed = window.confirm(
                 `Cancel order #${order._id.slice(-6).toUpperCase()}?\n\n` +
-                    `This does NOT refund the customer. The ₹${order.amount} already ` +
-                    `charged must be refunded by hand from the Stripe dashboard.\n\n` +
+                    `₹${order.amount} will be refunded to the customer through Stripe ` +
+                    `automatically. If the refund fails you can retry it from this page.\n\n` +
                     `Cancelling is final: the order cannot be moved afterwards.`
             );
             if (!confirmed) return;
@@ -85,6 +100,23 @@ const Orders = () => {
         } catch (error) {
             toast.error(errorMessage(error, 'Could not update that order'));
             // A 409 means this order moved elsewhere; refetch so the row is honest.
+            if (error.response?.status === 409) await fetchAllOrders();
+        } finally {
+            setUpdatingId(null);
+        }
+    };
+
+    const retryRefund = async (order) => {
+        setUpdatingId(order._id);
+        try {
+            const { data } = await api.post('/api/order/refund/retry', { orderId: order._id });
+            toast.success(data.message);
+            setOrders((current) =>
+                current.map((item) => (item._id === order._id ? data.data ?? item : item))
+            );
+        } catch (error) {
+            toast.error(errorMessage(error, 'Could not retry that refund'));
+            // A 409 means another admin claimed it, or it already succeeded.
             if (error.response?.status === 409) await fetchAllOrders();
         } finally {
             setUpdatingId(null);
@@ -195,6 +227,28 @@ const Orders = () => {
                                 <span className={`badge ${STATUS_TONE[order.status] ?? 'badge-muted'}`}>
                                     {order.status}
                                 </span>
+
+                                {/* Refund state, and a way to retry a failure. */}
+                                {REFUND_TONE[order.refund?.status] && (
+                                    <span className={`badge ${REFUND_TONE[order.refund.status]}`}>
+                                        {REFUND_TEXT[order.refund.status]}
+                                    </span>
+                                )}
+                                {order.refund?.status === 'failed' && (
+                                    <>
+                                        <span className="order-refund-error" title={order.refund.lastError}>
+                                            {order.refund.lastError}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            className="btn btn-ghost btn-sm"
+                                            onClick={() => retryRefund(order)}
+                                            disabled={updatingId === order._id}
+                                        >
+                                            {updatingId === order._id ? 'Retrying...' : 'Retry refund'}
+                                        </button>
+                                    </>
+                                )}
                                 {/*
                                   * Only the moves the API will accept are
                                   * offered: forward along the lifecycle, or

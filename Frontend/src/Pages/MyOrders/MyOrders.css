@@ -117,3 +117,10 @@
 .order-reorder {
     flex-shrink: 0;
 }
+
+.order-card-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    flex-shrink: 0;
+}

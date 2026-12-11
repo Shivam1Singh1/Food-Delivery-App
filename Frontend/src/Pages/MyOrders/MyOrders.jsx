@@ -17,6 +17,19 @@ const formatDate = (value) =>
         minute: '2-digit',
     });
 
+/** How often the list re-reads itself while the tab is visible. */
+const POLL_MS = 15000;
+
+const FINAL_STATUSES = ['Delivered', 'Cancelled'];
+
+/** What the customer is told about their money, per stored refund state. */
+const REFUND_LABEL = {
+    // Never "refunded" until Stripe has actually said succeeded.
+    pending: { text: 'Refund processing', tone: 'badge-warning' },
+    succeeded: { text: 'Refunded', tone: 'badge-success' },
+    failed: { text: 'Refund failed — we are on it', tone: 'badge-danger' },
+};
+
 const MyOrders = () => {
     const { token, reorder } = useStore();
     const navigate = useNavigate();
@@ -24,6 +37,7 @@ const MyOrders = () => {
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [reorderingId, setReorderingId] = useState(null);
+    const [cancellingId, setCancellingId] = useState(null);
 
     const handleReorder = async (orderId) => {
         setReorderingId(orderId);
@@ -35,13 +49,14 @@ const MyOrders = () => {
     };
 
     const fetchOrders = useCallback(
-        async ({ notify = false } = {}) => {
+        async ({ notify = false, silent = false } = {}) => {
             try {
                 const { data } = await api.post('/api/order/userorders', {});
                 setOrders(data.data ?? []);
                 if (notify) toast.success('Orders updated');
             } catch (error) {
-                if (error.response?.status !== 401) {
+                // A poll failing in the background should stay quiet.
+                if (error.response?.status !== 401 && !silent) {
                     toast.error(errorMessage(error, 'Could not load your orders'));
                 }
             } finally {
@@ -58,6 +73,75 @@ const MyOrders = () => {
         // eslint-disable-next-line react-hooks/set-state-in-effect
         if (token) fetchOrders();
     }, [token, fetchOrders]);
+
+    // An order still moving through the kitchen is worth polling for.
+    const hasLiveOrders = orders.some((order) => !FINAL_STATUSES.includes(order.status));
+
+    /*
+     * Live status without a socket: re-read while the tab is visible and
+     * something can still change. The interval is torn down when the tab is
+     * hidden and rebuilt when it comes back, so a backgrounded tab costs
+     * nothing, and it stops for good once every order is Delivered or
+     * Cancelled.
+     */
+    useEffect(() => {
+        if (!token || !hasLiveOrders) return;
+
+        let timer = null;
+
+        const stop = () => {
+            if (timer) clearInterval(timer);
+            timer = null;
+        };
+
+        const start = () => {
+            if (timer || document.hidden) return;
+            timer = setInterval(() => fetchOrders({ silent: true }), POLL_MS);
+        };
+
+        const onVisibilityChange = () => {
+            if (document.hidden) {
+                stop();
+            } else {
+                // Catch up immediately on return rather than waiting a full tick.
+                fetchOrders({ silent: true });
+                start();
+            }
+        };
+
+        start();
+        document.addEventListener('visibilitychange', onVisibilityChange);
+
+        return () => {
+            stop();
+            document.removeEventListener('visibilitychange', onVisibilityChange);
+        };
+    }, [token, hasLiveOrders, fetchOrders]);
+
+    const handleCancel = async (order) => {
+        const confirmed = window.confirm(
+            `Cancel order #${order._id.slice(-6).toUpperCase()}?\n\n` +
+                `₹${order.amount} will be refunded to your original payment method. ` +
+                'This cannot be undone.'
+        );
+        if (!confirmed) return;
+
+        setCancellingId(order._id);
+        try {
+            const { data } = await api.post('/api/order/cancel', { orderId: order._id });
+            toast.success(data.message ?? 'Order cancelled');
+            // Patch from the server's copy so the refund state is accurate.
+            setOrders((current) =>
+                current.map((item) => (item._id === order._id ? data.data ?? item : item))
+            );
+        } catch (error) {
+            toast.error(errorMessage(error, 'Could not cancel that order'), { duration: 6000 });
+            // A 409 means it moved on or was already cancelled; re-read the truth.
+            if (error.response?.status === 409) await fetchOrders({ silent: true });
+        } finally {
+            setCancellingId(null);
+        }
+    };
 
     const handleRefresh = () => {
         setRefreshing(true);
@@ -116,6 +200,11 @@ const MyOrders = () => {
                                     >
                                         {order.payment ? 'Paid' : 'Payment pending'}
                                     </span>
+                                    {REFUND_LABEL[order.refund?.status] && (
+                                        <span className={`badge ${REFUND_LABEL[order.refund.status].tone}`}>
+                                            {REFUND_LABEL[order.refund.status].text}
+                                        </span>
+                                    )}
                                     <span className="order-amount">₹{order.amount}</span>
                                 </div>
                             </div>
@@ -128,14 +217,29 @@ const MyOrders = () => {
 
                             <div className="order-card-bottom">
                                 <OrderTimeline status={order.status} />
-                                <button
-                                    type="button"
-                                    className="btn btn-ghost btn-sm order-reorder"
-                                    onClick={() => handleReorder(order._id)}
-                                    disabled={reorderingId === order._id}
-                                >
-                                    {reorderingId === order._id ? 'Adding...' : 'Reorder'}
-                                </button>
+                                <div className="order-card-buttons">
+                                    {/* Cancelling is only possible before the
+                                        kitchen starts, which is exactly the
+                                        window the server enforces. */}
+                                    {order.payment && order.status === 'Order Placed' && (
+                                        <button
+                                            type="button"
+                                            className="btn btn-ghost btn-sm order-cancel"
+                                            onClick={() => handleCancel(order)}
+                                            disabled={cancellingId === order._id}
+                                        >
+                                            {cancellingId === order._id ? 'Cancelling...' : 'Cancel order'}
+                                        </button>
+                                    )}
+                                    <button
+                                        type="button"
+                                        className="btn btn-ghost btn-sm order-reorder"
+                                        onClick={() => handleReorder(order._id)}
+                                        disabled={reorderingId === order._id}
+                                    >
+                                        {reorderingId === order._id ? 'Adding...' : 'Reorder'}
+                                    </button>
+                                </div>
                             </div>
 
                             {order.discount > 0 && (

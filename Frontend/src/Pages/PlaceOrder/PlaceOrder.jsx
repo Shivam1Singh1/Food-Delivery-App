@@ -3,19 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import './PlaceOrder.css';
 import { api, errorMessage } from '../../api/client';
+import AddressBook from '../../Components/AddressBook/AddressBook';
+import { EMPTY_ADDRESS } from '../../Components/AddressBook/emptyAddress';
 import useStore from '../../hooks/useStore';
-
-const EMPTY_ADDRESS = {
-    firstName: '',
-    lastName: '',
-    email: '',
-    street: '',
-    city: '',
-    state: '',
-    zipCode: '',
-    country: '',
-    phone: '',
-};
 
 const ADDRESS_KEY = 'lastAddress';
 
@@ -33,7 +23,14 @@ const PlaceOrder = () => {
         refreshCart,
     } = useStore();
 
-    const [data, setData] = useState(() => {
+    /*
+     * null means "use a new address", which is also the starting point for a
+     * customer with nothing saved. AddressBook selects the default once it has
+     * loaded the list.
+     */
+    const [selectedAddressId, setSelectedAddressId] = useState(null);
+
+    const [draft, setDraft] = useState(() => {
         // Pre-fills from the last order so repeat customers do not retype everything.
         try {
             const saved = JSON.parse(localStorage.getItem(ADDRESS_KEY) ?? 'null');
@@ -49,7 +46,7 @@ const PlaceOrder = () => {
      * Derived rather than copied into state by an effect: the field shows the
      * account email until the customer types something else.
      */
-    const emailValue = data.email || user?.email || '';
+    const emailValue = draft.email || user?.email || '';
 
     // Nothing to pay for means nothing to do here.
     useEffect(() => {
@@ -58,29 +55,29 @@ const PlaceOrder = () => {
         }
     }, [token, cartCount, submitting, navigate]);
 
-    const onChangeHandler = (event) => {
-        const { name, value } = event.target;
-        setData((current) => ({ ...current, [name]: value }));
-    };
-
     const placeOrder = async (event) => {
         event.preventDefault();
         setSubmitting(true);
 
         try {
-            localStorage.setItem(ADDRESS_KEY, JSON.stringify({ ...data, email: emailValue }));
-
             /*
-             * Only the address and the promo code are sent. The server reads the
-             * cart from the database and prices it there, so the client can no
-             * longer influence the amount charged. This also removes the old
-             * `total + 120` bug that double-counted the delivery fee.
+             * Either a saved addressId or an inline address is sent, never both.
+             * The server reads a saved id out of the caller's own addresses, so
+             * one belonging to another account cannot be used.
+             *
+             * Only the address and the promo code go up: the cart is read and
+             * priced server-side, so the client cannot influence the amount.
              */
-            const response = await api.post('/api/order/place', {
-                address: { ...data, email: emailValue },
-                promoCode: appliedPromo?.code ?? null,
-            });
+            const payload = { promoCode: appliedPromo?.code ?? null };
 
+            if (selectedAddressId) {
+                payload.addressId = selectedAddressId;
+            } else {
+                localStorage.setItem(ADDRESS_KEY, JSON.stringify({ ...draft, email: emailValue }));
+                payload.address = { ...draft, email: emailValue };
+            }
+
+            const response = await api.post('/api/order/place', payload);
             window.location.assign(response.data.session_url);
         } catch (error) {
             toast.error(errorMessage(error, 'Could not start checkout'), { duration: 6000 });
@@ -105,107 +102,11 @@ const PlaceOrder = () => {
             <div className="place-order-left card">
                 <h2 className="title">Delivery information</h2>
 
-                <div className="multi-fields">
-                    <input
-                        className="field"
-                        type="text"
-                        placeholder="First name"
-                        name="firstName"
-                        value={data.firstName}
-                        onChange={onChangeHandler}
-                        autoComplete="given-name"
-                        required
-                    />
-                    <input
-                        className="field"
-                        type="text"
-                        placeholder="Last name"
-                        name="lastName"
-                        value={data.lastName}
-                        onChange={onChangeHandler}
-                        autoComplete="family-name"
-                        required
-                    />
-                </div>
-
-                <input
-                    className="field"
-                    type="email"
-                    placeholder="Email address"
-                    name="email"
-                    value={emailValue}
-                    onChange={onChangeHandler}
-                    autoComplete="email"
-                    required
-                />
-
-                <input
-                    className="field"
-                    type="text"
-                    placeholder="Street"
-                    name="street"
-                    value={data.street}
-                    onChange={onChangeHandler}
-                    autoComplete="street-address"
-                    required
-                />
-
-                <div className="multi-fields">
-                    <input
-                        className="field"
-                        type="text"
-                        placeholder="City"
-                        name="city"
-                        value={data.city}
-                        onChange={onChangeHandler}
-                        autoComplete="address-level2"
-                        required
-                    />
-                    <input
-                        className="field"
-                        type="text"
-                        placeholder="State"
-                        name="state"
-                        value={data.state}
-                        onChange={onChangeHandler}
-                        autoComplete="address-level1"
-                        required
-                    />
-                </div>
-
-                <div className="multi-fields">
-                    <input
-                        className="field"
-                        type="text"
-                        placeholder="Zip code"
-                        name="zipCode"
-                        value={data.zipCode}
-                        onChange={onChangeHandler}
-                        autoComplete="postal-code"
-                        inputMode="numeric"
-                        required
-                    />
-                    <input
-                        className="field"
-                        type="text"
-                        placeholder="Country"
-                        name="country"
-                        value={data.country}
-                        onChange={onChangeHandler}
-                        autoComplete="country-name"
-                        required
-                    />
-                </div>
-
-                <input
-                    className="field"
-                    type="tel"
-                    placeholder="Phone"
-                    name="phone"
-                    value={data.phone}
-                    onChange={onChangeHandler}
-                    autoComplete="tel"
-                    required
+                <AddressBook
+                    selectedId={selectedAddressId}
+                    onSelect={setSelectedAddressId}
+                    draft={{ ...draft, email: emailValue }}
+                    onDraftChange={setDraft}
                 />
             </div>
 

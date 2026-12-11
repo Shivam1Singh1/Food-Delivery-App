@@ -43,6 +43,35 @@ const orderSchema = new mongoose.Schema(
         status: { type: String, enum: [...ORDER_STATUSES, CANCELLED], default: ORDER_STATUSES[0] },
         payment: { type: Boolean, default: false },
         stripeSessionId: { type: String, index: true },
+        /*
+         * Captured when the order is marked paid, because a refund needs the
+         * payment intent rather than the checkout session. Orders paid before
+         * this field existed are backfilled from stripeSessionId on demand.
+         */
+        stripePaymentIntentId: { type: String, index: true },
+
+        cancelledBy: { type: String, enum: ['customer', 'admin', null], default: null },
+        /** Set in the same write that cancels, so a promo is given back once. */
+        promoRestored: { type: Boolean, default: false },
+
+        refund: {
+            /*
+             * "pending" covers both a refund Stripe is still processing and one
+             * whose outcome we never recorded. Only Stripe reporting
+             * "succeeded" promotes it -- the customer is never told money is
+             * back before that.
+             */
+            status: {
+                type: String,
+                enum: ['none', 'pending', 'succeeded', 'failed'],
+                default: 'none',
+            },
+            stripeRefundId: { type: String, default: null },
+            amount: { type: Number, default: 0 },
+            attempts: { type: Number, default: 0 },
+            lastError: { type: String, default: null },
+            lastAttemptAt: { type: Date, default: null },
+        },
     },
     { timestamps: true }
 );

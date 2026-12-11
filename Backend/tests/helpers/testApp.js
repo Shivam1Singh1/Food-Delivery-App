@@ -89,6 +89,61 @@ export const startTestApp = async () => {
         ...params,
     });
 
+    /*
+     * Refund stub. `refunds.nextStatus` controls what Stripe "reports",
+     * `refunds.failWith` makes the create call throw, and `refunds.existing`
+     * lets a test pretend Stripe already holds a refund for a payment.
+     * Every idempotency key is recorded so a test can assert they differ.
+     */
+    const refunds = {
+        nextStatus: 'succeeded',
+        failWith: null,
+        existing: new Map(), // paymentIntentId -> refund[]
+        created: [],
+        idempotencyKeys: [],
+        listCalls: 0,
+        reset() {
+            this.nextStatus = 'succeeded';
+            this.failWith = null;
+            this.existing.clear();
+            this.created.length = 0;
+            this.idempotencyKeys.length = 0;
+            this.listCalls = 0;
+        },
+    };
+
+    const refundsProto = Object.getPrototypeOf(stripeProbe.refunds);
+
+    refundsProto.list = async ({ payment_intent: paymentIntent }) => {
+        refunds.listCalls += 1;
+        return { data: refunds.existing.get(paymentIntent) ?? [] };
+    };
+
+    refundsProto.create = async (params, options) => {
+        refunds.idempotencyKeys.push(options?.idempotencyKey ?? null);
+
+        if (refunds.failWith) {
+            const error = new Error(refunds.failWith);
+            error.type = 'StripeInvalidRequestError';
+            throw error;
+        }
+
+        const refund = {
+            id: `re_test_${refunds.created.length + 1}_${Date.now()}`,
+            status: refunds.nextStatus,
+            payment_intent: params.payment_intent,
+            amount: params.amount,
+            failure_reason: refunds.nextStatus === 'failed' ? 'test_failure_reason' : undefined,
+        };
+
+        refunds.created.push(refund);
+        const forIntent = refunds.existing.get(params.payment_intent) ?? [];
+        forIntent.push(refund);
+        refunds.existing.set(params.payment_intent, forIntent);
+
+        return refund;
+    };
+
     const { createApp } = await fromBackend('app.js');
     const { connectDB } = await fromBackend('config/db.js');
     const mongoose = (await fromBackend('node_modules/mongoose/index.js')).default;
@@ -114,6 +169,7 @@ export const startTestApp = async () => {
         baseUrl,
         mongoose,
         sessions,
+        refunds,
         stripeProbe,
         uploadDir,
         /** Filenames currently sitting in the temporary uploads directory. */

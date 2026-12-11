@@ -14,32 +14,37 @@ import {
     MAX_PER_ITEM,
 } from '../config/constants.js';
 import { asyncHandler, ApiError } from '../utils/asyncHandler.js';
+import { validateAddress } from '../utils/address.js';
 
 const stripe = new Stripe(config.stripeSecretKey);
 
-const ADDRESS_FIELDS = [
-    'firstName',
-    'lastName',
-    'email',
-    'street',
-    'city',
-    'state',
-    'zipCode',
-    'country',
-    'phone',
-];
+/**
+ * A refund left "pending" for longer than this is treated as abandoned -- the
+ * process that claimed it may have died before recording an outcome -- so a
+ * retry is allowed to claim it again.
+ */
+const STALE_PENDING_REFUND_MS = 5 * 60 * 1000;
 
-const validateAddress = (address) => {
-    if (!address || typeof address !== 'object') {
-        throw new ApiError(400, 'A delivery address is required');
+/**
+ * Resolves the delivery address for a new order.
+ *
+ * A saved addressId is read out of the caller's own addresses array, so an id
+ * belonging to someone else is simply not found. Either way the order gets a
+ * plain snapshot of the fields, which is what keeps a later edit to the saved
+ * address from rewriting an order already placed.
+ */
+const resolveOrderAddress = async (userId, body) => {
+    if (!body.addressId) return validateAddress(body.address);
+
+    if (!mongoose.isValidObjectId(body.addressId)) {
+        throw new ApiError(400, 'Invalid address id');
     }
-    const missing = ADDRESS_FIELDS.filter((field) => !String(address[field] ?? '').trim());
-    if (missing.length) {
-        throw new ApiError(400, `Missing address fields: ${missing.join(', ')}`);
-    }
-    return Object.fromEntries(
-        ADDRESS_FIELDS.map((field) => [field, String(address[field]).trim()])
-    );
+
+    const user = await userModel.findById(userId).select('addresses');
+    const saved = user?.addresses?.id(body.addressId);
+    if (!saved) throw new ApiError(404, 'Saved address not found');
+
+    return validateAddress(saved.toObject());
 };
 
 /**
@@ -162,7 +167,7 @@ const resolveDiscount = async (code, subtotal) => {
 };
 
 export const placeOrder = asyncHandler(async (req, res) => {
-    const address = validateAddress(req.body.address);
+    const address = await resolveOrderAddress(req.user.id, req.body);
     const { items, subtotal } = await buildOrderLines(req.user.id);
     const { discount, promo } = await resolveDiscount(req.body.promoCode, subtotal);
 
@@ -241,10 +246,23 @@ export const placeOrder = asyncHandler(async (req, res) => {
  * @returns {{order: object|null, changed: boolean}} changed is true only for
  *          the caller whose write actually claimed the order.
  */
-const markOrderPaid = async (orderId) => {
+const markOrderPaid = async (orderId, { paymentIntentId } = {}) => {
+    /*
+     * The status deliberately stays at "Order Placed": the kitchen starts when
+     * an admin moves it to "Food Processing", and that gap is the window in
+     * which a customer may still cancel.
+     *
+     * The payment intent is recorded here because it is what a refund needs,
+     * and this is the first moment it is known.
+     */
     const claimed = await orderModel.findOneAndUpdate(
         { _id: orderId, payment: false },
-        { payment: true, status: ORDER_STATUSES[1] },
+        {
+            $set: {
+                payment: true,
+                ...(paymentIntentId ? { stripePaymentIntentId: paymentIntentId } : {}),
+            },
+        },
         { returnDocument: 'after' }
     );
 
@@ -262,6 +280,204 @@ const markOrderPaid = async (orderId) => {
 
     return { order: claimed, changed: true };
 };
+
+/* ------------------------------------------------------------------ *
+ * Refunds
+ * ------------------------------------------------------------------ */
+
+/** Stripe refund states, mapped onto what we store and show. */
+const mapRefundStatus = (stripeStatus) => {
+    // A Stripe refund can report success later, or fail after being pending.
+    if (stripeStatus === 'succeeded') return 'succeeded';
+    if (stripeStatus === 'failed' || stripeStatus === 'canceled') return 'failed';
+    return 'pending'; // pending, requires_action
+};
+
+/**
+ * The payment intent for an order, backfilled from the checkout session for
+ * orders paid before stripePaymentIntentId was recorded.
+ */
+const resolvePaymentIntentId = async (order) => {
+    if (order.stripePaymentIntentId) return order.stripePaymentIntentId;
+    if (!order.stripeSessionId) return null;
+
+    const session = await stripe.checkout.sessions.retrieve(order.stripeSessionId);
+    const paymentIntentId =
+        typeof session.payment_intent === 'string'
+            ? session.payment_intent
+            : session.payment_intent?.id;
+
+    if (!paymentIntentId) return null;
+
+    // Stored so the lookup happens once per order, not once per attempt.
+    await orderModel.updateOne(
+        { _id: order._id },
+        { $set: { stripePaymentIntentId: paymentIntentId } }
+    );
+
+    return paymentIntentId;
+};
+
+/**
+ * A refund Stripe already holds for this payment.
+ *
+ * Anything succeeded or still in flight counts as already created: issuing a
+ * second one would refund the customer twice. Only a failed or cancelled
+ * refund leaves room for a fresh attempt.
+ */
+const findExistingRefund = async (paymentIntentId) => {
+    const { data = [] } = await stripe.refunds.list({
+        payment_intent: paymentIntentId,
+        limit: 10,
+    });
+
+    return (
+        data.find((refund) => refund.status === 'succeeded') ??
+        data.find((refund) => refund.status === 'pending' || refund.status === 'requires_action') ??
+        null
+    );
+};
+
+/**
+ * Issues (or adopts) the refund for an order already claimed as cancelled.
+ *
+ * Never throws: a refund that cannot be completed is recorded as failed so it
+ * can be retried, because the cancellation itself has already happened and
+ * must not be rolled back.
+ *
+ * @returns {Promise<string>} the stored refund status
+ */
+const performRefund = async (order) => {
+    const attempt = order.refund?.attempts ?? 1;
+
+    try {
+        const paymentIntentId = await resolvePaymentIntentId(order);
+        if (!paymentIntentId) {
+            throw new Error('No Stripe payment intent is recorded for this order');
+        }
+
+        let refund = await findExistingRefund(paymentIntentId);
+        const adopted = Boolean(refund);
+
+        if (!refund) {
+            /*
+             * The key varies per attempt. A single fixed key would make Stripe
+             * replay the original failure for 24 hours, which would block the
+             * retry; the findExistingRefund check above is what prevents a
+             * second refund rather than the key.
+             */
+            refund = await stripe.refunds.create(
+                {
+                    payment_intent: paymentIntentId,
+                    amount: toMinorUnits(order.amount),
+                    metadata: { orderId: order._id.toString() },
+                },
+                { idempotencyKey: `refund_${order._id}_${attempt}` }
+            );
+        }
+
+        const status = mapRefundStatus(refund.status);
+
+        await orderModel.updateOne(
+            { _id: order._id },
+            {
+                $set: {
+                    'refund.status': status,
+                    'refund.stripeRefundId': refund.id,
+                    'refund.amount': order.amount,
+                    'refund.lastError':
+                        status === 'failed'
+                            ? refund.failure_reason ?? 'Stripe reported the refund as failed'
+                            : null,
+                },
+            }
+        );
+
+        return { status, adopted };
+    } catch (error) {
+        await orderModel.updateOne(
+            { _id: order._id },
+            { $set: { 'refund.status': 'failed', 'refund.lastError': error.message } }
+        );
+        return { status: 'failed', adopted: false };
+    }
+};
+
+/**
+ * Gives a promo use back. Floored at zero, so a double restore or a count that
+ * was already zero can never push it negative.
+ */
+const restorePromoUse = async (order) => {
+    if (!order.promoCode) return false;
+
+    const result = await promoModel.updateOne(
+        { code: order.promoCode, usedCount: { $gt: 0 } },
+        { $inc: { usedCount: -1 } }
+    );
+
+    return result.modifiedCount === 1;
+};
+
+/**
+ * Refund lifecycle events. Both spellings are handled: `charge.refund.updated`
+ * is the long-standing one, `refund.*` the newer top-level events.
+ */
+const REFUND_EVENT_TYPES = new Set([
+    'charge.refund.updated',
+    'refund.created',
+    'refund.updated',
+    'refund.failed',
+]);
+
+/** Applies a refund object from a webhook to whichever order it belongs to. */
+const applyRefundEvent = async (refund) => {
+    if (!refund?.id) return;
+
+    const paymentIntentId =
+        typeof refund.payment_intent === 'string'
+            ? refund.payment_intent
+            : refund.payment_intent?.id;
+
+    // Matched by refund id first; the payment intent covers a refund created
+    // outside this app, for instance from the Stripe dashboard.
+    const order =
+        (await orderModel.findOne({ 'refund.stripeRefundId': refund.id })) ??
+        (paymentIntentId
+            ? await orderModel.findOne({ stripePaymentIntentId: paymentIntentId })
+            : null);
+
+    if (!order) return;
+
+    const status = mapRefundStatus(refund.status);
+
+    await orderModel.updateOne(
+        { _id: order._id },
+        {
+            $set: {
+                'refund.status': status,
+                'refund.stripeRefundId': refund.id,
+                'refund.lastError':
+                    status === 'failed'
+                        ? refund.failure_reason ?? 'Stripe reported the refund as failed'
+                        : null,
+            },
+        }
+    );
+};
+
+/** The fields that claim an order as cancelled and its refund as in flight. */
+const cancelClaim = (by) => ({
+    $set: {
+        status: CANCELLED,
+        cancelledBy: by,
+        // Set in the same write as the status, so the promo is given back once.
+        promoRestored: true,
+        'refund.status': 'pending',
+        'refund.lastAttemptAt': new Date(),
+        'refund.lastError': null,
+    },
+    $inc: { 'refund.attempts': 1 },
+});
 
 /**
  * Called when Stripe redirects the customer back. The payment state is read
@@ -291,7 +507,12 @@ export const verifyOrder = asyncHandler(async (req, res) => {
     if (session.payment_status === 'paid') {
         // The order document may have been settled by the webhook between the
         // read above and this call, so the fresh copy is what gets returned.
-        const { order: settled } = await markOrderPaid(order._id);
+        const { order: settled } = await markOrderPaid(order._id, {
+            paymentIntentId:
+                typeof session.payment_intent === 'string'
+                    ? session.payment_intent
+                    : session.payment_intent?.id,
+        });
         return res.json({ success: true, paid: true, message: 'Paid', data: settled ?? order });
     }
 
@@ -351,7 +572,13 @@ export const stripeWebhook = asyncHandler(async (req, res) => {
 
         if (mongoose.isValidObjectId(orderId)) {
             // markOrderPaid is the only claim: no findById-then-write window.
-            await markOrderPaid(orderId);
+            const session = event.data.object;
+            await markOrderPaid(orderId, {
+                paymentIntentId:
+                    typeof session.payment_intent === 'string'
+                        ? session.payment_intent
+                        : session.payment_intent?.id,
+            });
         }
     }
 
@@ -366,6 +593,16 @@ export const stripeWebhook = asyncHandler(async (req, res) => {
                 { status: CANCELLED }
             );
         }
+    }
+
+    /*
+     * A refund is not final when it is created: Stripe can report success
+     * later, or fail one that was pending. These events are the only thing that
+     * promotes a refund to "succeeded", so the customer is never told their
+     * money is back before Stripe says so.
+     */
+    if (REFUND_EVENT_TYPES.has(event.type)) {
+        await applyRefundEvent(event.data.object);
     }
 
     res.json({ received: true });
@@ -437,6 +674,133 @@ export const reorder = asyncHandler(async (req, res) => {
     res.json({ success: true, cartData, added, skipped, capped });
 });
 
+/**
+ * Customer cancellation, allowed only while the order is still "Order Placed".
+ *
+ * The claim is one conditional write carrying the user id and the status, so a
+ * double click, or a cancel racing an admin moving the order on, can only be
+ * won once. Whoever wins owns the refund and the promo restore; everyone else
+ * is told why they lost.
+ */
+export const cancelOrder = asyncHandler(async (req, res) => {
+    const { orderId } = req.body;
+
+    if (!mongoose.isValidObjectId(orderId)) throw new ApiError(400, 'Invalid order id');
+
+    const claimed = await orderModel.findOneAndUpdate(
+        {
+            _id: orderId,
+            userId: req.user.id,
+            payment: true,
+            status: ORDER_STATUSES[0],
+        },
+        cancelClaim('customer'),
+        { returnDocument: 'after' }
+    );
+
+    if (!claimed) {
+        // The claim is the authority; this only works out what to say.
+        const existing = await orderModel.findById(orderId);
+        if (!existing) throw new ApiError(404, 'Order not found');
+        if (existing.userId.toString() !== req.user.id) {
+            throw new ApiError(403, 'That order belongs to another account');
+        }
+        if (!existing.payment) throw new ApiError(409, 'That order has not been paid for');
+        if (existing.status === CANCELLED) {
+            throw new ApiError(409, 'That order is already cancelled');
+        }
+        throw new ApiError(
+            409,
+            `This order is already "${existing.status}", so it can no longer be cancelled. ` +
+                'Please contact support.'
+        );
+    }
+
+    await restorePromoUse(claimed);
+    const { status: refundStatus } = await performRefund(claimed);
+
+    const order = await orderModel.findById(claimed._id);
+
+    res.json({
+        success: true,
+        message:
+            refundStatus === 'succeeded'
+                ? 'Order cancelled and refunded'
+                : 'Order cancelled. The refund is being processed.',
+        refundStatus,
+        data: order,
+    });
+});
+
+/**
+ * Retries a refund that failed, or one left pending by a process that stopped
+ * before recording an outcome.
+ *
+ * The claim happens before Stripe is called, so two admins pressing retry at
+ * the same moment cannot both reach the refund API.
+ */
+export const retryRefund = asyncHandler(async (req, res) => {
+    const { orderId } = req.body;
+
+    if (!mongoose.isValidObjectId(orderId)) throw new ApiError(400, 'Invalid order id');
+
+    const staleBefore = new Date(Date.now() - STALE_PENDING_REFUND_MS);
+
+    const claimed = await orderModel.findOneAndUpdate(
+        {
+            _id: orderId,
+            status: CANCELLED,
+            payment: true,
+            $or: [
+                { 'refund.status': 'failed' },
+                // Abandoned mid-flight: claimed, then never resolved.
+                { 'refund.status': 'pending', 'refund.lastAttemptAt': { $lt: staleBefore } },
+                { 'refund.status': 'pending', 'refund.lastAttemptAt': null },
+            ],
+        },
+        {
+            $set: { 'refund.status': 'pending', 'refund.lastAttemptAt': new Date(), 'refund.lastError': null },
+            $inc: { 'refund.attempts': 1 },
+        },
+        { returnDocument: 'after' }
+    );
+
+    if (!claimed) {
+        const existing = await orderModel.findById(orderId);
+        if (!existing) throw new ApiError(404, 'Order not found');
+        if (existing.status !== CANCELLED) {
+            throw new ApiError(409, 'Only a cancelled order can be refunded');
+        }
+        if (existing.refund?.status === 'succeeded') {
+            throw new ApiError(409, 'That refund has already succeeded');
+        }
+        if (existing.refund?.status === 'none') {
+            throw new ApiError(409, 'That order has no refund to retry');
+        }
+        throw new ApiError(
+            409,
+            'A refund attempt for this order is already in progress. Please wait a few minutes.'
+        );
+    }
+
+    const { status: refundStatus, adopted } = await performRefund(claimed);
+    const order = await orderModel.findById(claimed._id);
+
+    res.json({
+        success: true,
+        message:
+            refundStatus === 'succeeded'
+                ? 'Refund completed'
+                : refundStatus === 'pending'
+                  ? 'Refund is being processed by Stripe'
+                  : `Refund failed again: ${order.refund.lastError}`,
+        refundStatus,
+        // True when Stripe already held a refund, so none was created.
+        adoptedExistingRefund: adopted,
+        data: order,
+    });
+});
+
 export const userOrders = asyncHandler(async (req, res) => {
     const orders = await orderModel.find({ userId: req.user.id }).sort({ createdAt: -1 });
     res.json({ success: true, data: orders });
@@ -483,9 +847,29 @@ export const updateStatus = asyncHandler(async (req, res) => {
      */
     const order = await orderModel.findOneAndUpdate(
         { _id: orderId, status: current.status, payment: true },
-        { status },
+        // Cancelling goes through the same claim as a customer cancellation, so
+        // both paths refund and restore the promo identically.
+        status === CANCELLED ? cancelClaim('admin') : { $set: { status } },
         { returnDocument: 'after' }
     );
+
+    if (order && status === CANCELLED) {
+        await restorePromoUse(order);
+        const { status: refundStatus } = await performRefund(order);
+        const refunded = await orderModel.findById(order._id);
+
+        return res.json({
+            success: true,
+            message:
+                refundStatus === 'succeeded'
+                    ? 'Order cancelled and refunded'
+                    : refundStatus === 'pending'
+                      ? 'Order cancelled. Stripe is processing the refund.'
+                      : `Order cancelled, but the refund failed: ${refunded.refund.lastError}`,
+            refundStatus,
+            data: refunded,
+        });
+    }
 
     if (!order) {
         const latest = await orderModel.findById(orderId);

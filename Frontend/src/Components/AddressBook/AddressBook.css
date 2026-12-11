@@ -1,0 +1,118 @@
+.address-book {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.address-skeleton {
+    height: 140px;
+    border-radius: var(--radius-sm);
+}
+
+.address-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.address-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    cursor: pointer;
+}
+
+.address-card.is-selected {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 1px var(--primary) inset;
+}
+
+.address-card.is-editing {
+    display: block;
+    cursor: default;
+}
+
+.address-card input[type='radio'] {
+    margin-top: 4px;
+    flex-shrink: 0;
+}
+
+.address-card-body {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.address-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.address-card-lines {
+    font-size: 0.85rem;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.address-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 6px 12px 0 34px;
+}
+
+.address-card-actions button {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    color: var(--primary);
+    font-size: 0.8rem;
+    cursor: pointer;
+}
+
+.address-card-actions button:hover:not(:disabled) {
+    text-decoration: underline;
+}
+
+.address-card-actions button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.address-card-actions button.danger {
+    color: var(--danger, #c0392b);
+}
+
+.address-new {
+    align-items: center;
+}
+
+.address-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.address-fields .field {
+    flex: 1 1 100%;
+}
+
+.address-fields .field.half {
+    flex: 1 1 calc(50% - 5px);
+}
+
+.address-fields-actions {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+}

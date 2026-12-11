@@ -151,3 +151,11 @@
         width: 100%;
     }
 }
+
+.order-refund-error {
+    display: block;
+    max-width: 220px;
+    font-size: 0.72rem;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}

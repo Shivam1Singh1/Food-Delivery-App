@@ -68,7 +68,9 @@ describe('payment settlement', () => {
         assert.equal(verify.body.paid, true);
         assert.equal(hook.status, 200);
         assert.equal(settled.payment, true);
-        assert.equal(settled.status, 'Food Processing');
+        // Phase 3: payment no longer advances the status -- the order waits in
+        // 'Order Placed' so the customer still has a window to cancel.
+        assert.equal(settled.status, 'Order Placed');
         assert.equal(usedPromo.usedCount, 1, 'promo usage was double-counted');
         assert.deepEqual(owner.cartData, {});
     });
