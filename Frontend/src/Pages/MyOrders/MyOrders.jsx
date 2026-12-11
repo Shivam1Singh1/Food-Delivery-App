@@ -1,53 +1,153 @@
-import React, { useContext, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import './MyOrders.css';
-import { StoreContext } from '../../Context/StoreContext';
-import axios from 'axios';
+import { api, errorMessage } from '../../api/client';
 import { assets } from '../../assets/assets';
+import OrderTimeline from '../../Components/OrderTimeline/OrderTimeline';
+import { RowSkeleton } from '../../Components/Skeleton/Skeleton';
+import useStore from '../../hooks/useStore';
+
+const formatDate = (value) =>
+    new Date(value).toLocaleString(undefined, {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+    });
 
 const MyOrders = () => {
-    const { url, token } = useContext(StoreContext);
-    const [data, setData] = useState([]);
+    const { token, reorder } = useStore();
+    const navigate = useNavigate();
+    const [orders, setOrders] = useState([]);
+    const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
+    const [reorderingId, setReorderingId] = useState(null);
 
-    const fetchOrders = async () => {
-        try {
-            const response = await axios.post(url + '/api/order/userorders', {}, { headers: { token } });
-            setData(response.data.data);
-        } catch (error) {
-            console.error('Error fetching orders:', error);
-        }
+    const handleReorder = async (orderId) => {
+        setReorderingId(orderId);
+        // reorder() reports what it skipped or capped; only a reorder that put
+        // something in the cart is worth navigating there for.
+        const addedSomething = await reorder(orderId);
+        setReorderingId(null);
+        if (addedSomething) navigate('/cart');
     };
 
+    const fetchOrders = useCallback(
+        async ({ notify = false } = {}) => {
+            try {
+                const { data } = await api.post('/api/order/userorders', {});
+                setOrders(data.data ?? []);
+                if (notify) toast.success('Orders updated');
+            } catch (error) {
+                if (error.response?.status !== 401) {
+                    toast.error(errorMessage(error, 'Could not load your orders'));
+                }
+            } finally {
+                setLoading(false);
+                setRefreshing(false);
+            }
+        },
+        []
+    );
+
     useEffect(() => {
-        if (token) {
-            fetchOrders();
-        }
-    }, [token]);
+        // Loads the order history on mount. fetchOrders awaits before it sets
+        // state, so this is a one-shot fetch rather than a cascading render.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        if (token) fetchOrders();
+    }, [token, fetchOrders]);
+
+    const handleRefresh = () => {
+        setRefreshing(true);
+        // Passed as a reference, not called during render. The old build wrote
+        // onClick={fetchOrders()}, which re-fetched on every render forever.
+        fetchOrders({ notify: true });
+    };
 
     return (
         <div className="my-orders">
-            <h2>My Orders</h2>
-            <div className="container">
-                {data.map((order, index) => (
-                    <div key={index} className="my-orders-order">
-                        <img src={assets.parcel_icon} alt="Parcel Icon" />
-                        <p>{order.items.map((item, index) => {
-                            if (index === order.items.length - 1) {
-                                return item.name + " x " + item.quantity;
-                            } else {
-                                return item.name + " x " + item.quantity + ", ";
-                            }
-                        })}</p>
-                        <p> ₹{order.amount}</p>
-                        <p>Items:{order.items.length}</p>
-                        <p><span>
-                            &#x25cf;
-                        </span><b>{order.status}</b></p>
-                        <button onClick={fetchOrders()}>Track Order</button>
-
-
-                    </div>
-                ))}
+            <div className="my-orders-head">
+                <h2 className="section-heading">My orders</h2>
+                <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={handleRefresh}
+                    disabled={refreshing || loading}
+                >
+                    {refreshing ? 'Refreshing...' : 'Refresh'}
+                </button>
             </div>
+
+            {loading ? (
+                <RowSkeleton count={3} />
+            ) : orders.length === 0 ? (
+                <div className="empty-state">
+                    <span className="empty-emoji">📦</span>
+                    <h3>No orders yet</h3>
+                    <p>Once you place an order it will appear here with live status.</p>
+                    <Link to="/" className="btn btn-primary">
+                        Browse the menu
+                    </Link>
+                </div>
+            ) : (
+                <div className="orders-list">
+                    {orders.map((order) => (
+                        <article className="order-card card fade-in" key={order._id}>
+                            <div className="order-card-top">
+                                <div className="order-card-id">
+                                    <img src={assets.parcel_icon} alt="" />
+                                    <div>
+                                        <p className="order-ref">
+                                            Order #{order._id.slice(-6).toUpperCase()}
+                                        </p>
+                                        <p className="order-date muted">
+                                            {formatDate(order.createdAt ?? order.date)}
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <div className="order-card-meta">
+                                    <span
+                                        className={`badge ${
+                                            order.payment ? 'badge-success' : 'badge-warning'
+                                        }`}
+                                    >
+                                        {order.payment ? 'Paid' : 'Payment pending'}
+                                    </span>
+                                    <span className="order-amount">₹{order.amount}</span>
+                                </div>
+                            </div>
+
+                            <p className="order-items">
+                                {order.items
+                                    .map((item) => `${item.name} × ${item.quantity}`)
+                                    .join(', ')}
+                            </p>
+
+                            <div className="order-card-bottom">
+                                <OrderTimeline status={order.status} />
+                                <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm order-reorder"
+                                    onClick={() => handleReorder(order._id)}
+                                    disabled={reorderingId === order._id}
+                                >
+                                    {reorderingId === order._id ? 'Adding...' : 'Reorder'}
+                                </button>
+                            </div>
+
+                            {order.discount > 0 && (
+                                <p className="order-saving muted">
+                                    Saved ₹{order.discount}
+                                    {order.promoCode ? ` with ${order.promoCode}` : ''}
+                                </p>
+                            )}
+                        </article>
+                    ))}
+                </div>
+            )}
         </div>
     );
 };

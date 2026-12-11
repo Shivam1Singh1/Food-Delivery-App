@@ -1,14 +1,11 @@
-import React, { useContext, useEffect, useState } from 'react';
-import './PlaceOrder.css';
-import { StoreContext } from '../../Context/StoreContext';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import axios from 'axios'
+import toast from 'react-hot-toast';
+import './PlaceOrder.css';
+import { api, errorMessage } from '../../api/client';
+import useStore from '../../hooks/useStore';
 
-const PlaceOrder = () => {
-  const { cartItems, food_list, url, token } = useContext(StoreContext);
-  let subtotal = 0;
-
-  const [data, setData] = useState({
+const EMPTY_ADDRESS = {
     firstName: '',
     lastName: '',
     email: '',
@@ -17,178 +14,253 @@ const PlaceOrder = () => {
     state: '',
     zipCode: '',
     country: '',
-    phone: ''
-  });
+    phone: '',
+};
 
-  // Handler function to update state
-  const onChangeHandler = (event) => {
-    const { name, value } = event.target;
-    setData((prevData) => ({ ...prevData, [name]: value }));
-  };
+const ADDRESS_KEY = 'lastAddress';
 
+const PlaceOrder = () => {
+    const {
+        cartEntries,
+        cartCount,
+        subtotal,
+        deliveryFee,
+        discount,
+        total,
+        appliedPromo,
+        token,
+        user,
+        refreshCart,
+    } = useStore();
 
-  // Function to handle placing the order
-  const placeOrder = async (event) => {
-    event.preventDefault();
-
-    let orderItems = [];
-    food_list.map((item) => {
-      if (cartItems[item._id] > 0) {
-        let itemInfo = item;
-        itemInfo["quantity"] = cartItems[item._id];
-        orderItems.push(itemInfo);
-      }
-    })
-
-    // Prepare order data to send to the server
-    let orderData = {
-      address: data,
-      items: orderItems,
-      amount: total + 120,
-    }
-    let response = await axios.post(url + "/api/order/place", orderData, {
-      headers: { token }
+    const [data, setData] = useState(() => {
+        // Pre-fills from the last order so repeat customers do not retype everything.
+        try {
+            const saved = JSON.parse(localStorage.getItem(ADDRESS_KEY) ?? 'null');
+            return saved ? { ...EMPTY_ADDRESS, ...saved } : EMPTY_ADDRESS;
+        } catch {
+            return EMPTY_ADDRESS;
+        }
     });
-    if (response.data.success) {
-      const { session_url } = response.data;
-      window.location.replace(session_url);
-    } else {
-      alert("Error");
-    }
-  };
+    const [submitting, setSubmitting] = useState(false);
+    const navigate = useNavigate();
 
+    /*
+     * Derived rather than copied into state by an effect: the field shows the
+     * account email until the customer types something else.
+     */
+    const emailValue = data.email || user?.email || '';
 
-  // Calculate subtotal based on items in cart
-  food_list.forEach(item => {
-    if (cartItems[item._id] > 0) {
-      subtotal += item.price * cartItems[item._id];
-    }
-  });
+    // Nothing to pay for means nothing to do here.
+    useEffect(() => {
+        if (token && cartCount === 0 && !submitting) {
+            navigate('/cart', { replace: true });
+        }
+    }, [token, cartCount, submitting, navigate]);
 
-  // Determine delivery fee
-  const deliveryFee = subtotal > 0 ? 120 : 0;
-  const total = subtotal + deliveryFee;
+    const onChangeHandler = (event) => {
+        const { name, value } = event.target;
+        setData((current) => ({ ...current, [name]: value }));
+    };
 
-  const navigate = useNavigate();
-  useEffect(() => {
-    if (!token) {
-      navigate('/cart');
-    } else if (total===0) {
-      navigate('/cart');
-    }
-  }, [token]);
+    const placeOrder = async (event) => {
+        event.preventDefault();
+        setSubmitting(true);
 
-  return (
-    <form onSubmit={placeOrder} className="place-order">
-      <div className="place-order-left">
-        <p className='title'>Delivery Information</p>
-        <div className="multi-fields">
-          <input
-            type="text"
-            placeholder='First Name'
-            name="firstName"
-            value={data.firstName}
-            onChange={onChangeHandler}
-            required
-          />
-          <input
-            type="text"
-            placeholder='Last Name'
-            name="lastName"
-            value={data.lastName}
-            onChange={onChangeHandler}
-            required
-          />
-        </div>
-        <input
-          type="email"
-          placeholder='Email address'
-          name="email"
-          value={data.email}
-          onChange={onChangeHandler}
-          required
-        />
-        <input
-          type="text"
-          placeholder='Street'
-          name="street"
-          value={data.street}
-          onChange={onChangeHandler}
-          required
-        />
-        <div className="multi-fields">
-          <input
-            type="text"
-            placeholder='City'
-            name="city"
-            value={data.city}
-            onChange={onChangeHandler}
-            required
-          />
-          <input
-            type="text"
-            placeholder='State'
-            name="state"
-            value={data.state}
-            onChange={onChangeHandler}
-            required
-          />
-        </div>
-        <div className="multi-fields">
-          <input
-            type="text"
-            placeholder='Zip Code'
-            name="zipCode"
-            value={data.zipCode}
-            onChange={onChangeHandler}
-            required
-          />
-          <input
-            type="text"
-            placeholder='Country'
-            name="country"
-            value={data.country}
-            onChange={onChangeHandler}
-            required
-          />
-        </div>
-        <input
-          type="text"
-          placeholder='Phone'
-          name="phone"
-          value={data.phone}
-          onChange={onChangeHandler}
-          required
-        />
-      </div>
-      <div className="place-order-right">
-        <div className="cart-total">
-          <h2>Cart Totals</h2>
-          <div>
-            <div className="cart-total-details">
-              <p>Subtotal</p>
-              <p>₹{subtotal}</p>
-            </div>
-            <hr />
-            {subtotal > 0 && (
-              <>
-                <div className="cart-total-details">
-                  <p>Delivery Fee</p>
-                  <p>₹{deliveryFee}</p>
+        try {
+            localStorage.setItem(ADDRESS_KEY, JSON.stringify({ ...data, email: emailValue }));
+
+            /*
+             * Only the address and the promo code are sent. The server reads the
+             * cart from the database and prices it there, so the client can no
+             * longer influence the amount charged. This also removes the old
+             * `total + 120` bug that double-counted the delivery fee.
+             */
+            const response = await api.post('/api/order/place', {
+                address: { ...data, email: emailValue },
+                promoCode: appliedPromo?.code ?? null,
+            });
+
+            window.location.assign(response.data.session_url);
+        } catch (error) {
+            toast.error(errorMessage(error, 'Could not start checkout'), { duration: 6000 });
+
+            /*
+             * A 409 means the server refused the cart as it stands -- and when
+             * the reason was a deleted dish it has already pruned the stored
+             * cart. Re-reading it keeps the summary honest and lets the next
+             * attempt succeed.
+             */
+            if (error.response?.status === 409) {
+                await refreshCart();
+                navigate('/cart');
+            }
+
+            setSubmitting(false);
+        }
+    };
+
+    return (
+        <form onSubmit={placeOrder} className="place-order">
+            <div className="place-order-left card">
+                <h2 className="title">Delivery information</h2>
+
+                <div className="multi-fields">
+                    <input
+                        className="field"
+                        type="text"
+                        placeholder="First name"
+                        name="firstName"
+                        value={data.firstName}
+                        onChange={onChangeHandler}
+                        autoComplete="given-name"
+                        required
+                    />
+                    <input
+                        className="field"
+                        type="text"
+                        placeholder="Last name"
+                        name="lastName"
+                        value={data.lastName}
+                        onChange={onChangeHandler}
+                        autoComplete="family-name"
+                        required
+                    />
                 </div>
-                <hr />
-              </>
-            )}
-            <div className="cart-total-details">
-              <b>Total</b>
-              <b>₹{total}</b>
+
+                <input
+                    className="field"
+                    type="email"
+                    placeholder="Email address"
+                    name="email"
+                    value={emailValue}
+                    onChange={onChangeHandler}
+                    autoComplete="email"
+                    required
+                />
+
+                <input
+                    className="field"
+                    type="text"
+                    placeholder="Street"
+                    name="street"
+                    value={data.street}
+                    onChange={onChangeHandler}
+                    autoComplete="street-address"
+                    required
+                />
+
+                <div className="multi-fields">
+                    <input
+                        className="field"
+                        type="text"
+                        placeholder="City"
+                        name="city"
+                        value={data.city}
+                        onChange={onChangeHandler}
+                        autoComplete="address-level2"
+                        required
+                    />
+                    <input
+                        className="field"
+                        type="text"
+                        placeholder="State"
+                        name="state"
+                        value={data.state}
+                        onChange={onChangeHandler}
+                        autoComplete="address-level1"
+                        required
+                    />
+                </div>
+
+                <div className="multi-fields">
+                    <input
+                        className="field"
+                        type="text"
+                        placeholder="Zip code"
+                        name="zipCode"
+                        value={data.zipCode}
+                        onChange={onChangeHandler}
+                        autoComplete="postal-code"
+                        inputMode="numeric"
+                        required
+                    />
+                    <input
+                        className="field"
+                        type="text"
+                        placeholder="Country"
+                        name="country"
+                        value={data.country}
+                        onChange={onChangeHandler}
+                        autoComplete="country-name"
+                        required
+                    />
+                </div>
+
+                <input
+                    className="field"
+                    type="tel"
+                    placeholder="Phone"
+                    name="phone"
+                    value={data.phone}
+                    onChange={onChangeHandler}
+                    autoComplete="tel"
+                    required
+                />
             </div>
-          </div>
-          <button type='submit'>PROCEED TO PAYMENT</button>
-        </div>
-      </div>
-    </form>
-  );
+
+            <aside className="place-order-right">
+                <div className="cart-total card">
+                    <h2>Order summary</h2>
+
+                    <ul className="order-lines">
+                        {cartEntries.map(({ food, quantity }) => (
+                            <li key={food._id}>
+                                <span className="order-line-name">
+                                    {food.name} <em>× {quantity}</em>
+                                </span>
+                                <span>₹{food.price * quantity}</span>
+                            </li>
+                        ))}
+                    </ul>
+
+                    <hr />
+
+                    <div className="cart-total-details">
+                        <p>Subtotal</p>
+                        <p>₹{subtotal}</p>
+                    </div>
+                    <div className="cart-total-details">
+                        <p>Delivery fee</p>
+                        <p>₹{deliveryFee}</p>
+                    </div>
+                    {discount > 0 && (
+                        <div className="cart-total-details discount-row">
+                            <p>Discount {appliedPromo?.code && `(${appliedPromo.code})`}</p>
+                            <p>−₹{discount}</p>
+                        </div>
+                    )}
+
+                    <hr />
+
+                    <div className="cart-total-details cart-grand-total">
+                        <b>Total</b>
+                        <b>₹{total}</b>
+                    </div>
+
+                    <button
+                        type="submit"
+                        className="btn btn-primary btn-block"
+                        disabled={submitting || cartCount === 0}
+                    >
+                        {submitting ? 'Redirecting to payment...' : 'Proceed to payment'}
+                    </button>
+
+                    <p className="secure-note muted">Payments are processed securely by Stripe.</p>
+                </div>
+            </aside>
+        </form>
+    );
 };
 
 export default PlaceOrder;

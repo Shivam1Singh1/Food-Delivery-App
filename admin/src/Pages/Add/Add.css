@@ -1,40 +1,83 @@
-.add {
-    width: 70%;
-    margin-left: max(5vw, 25px);
-    color: #6d6d6d;
-    font-size: 16px;
-    margin-top: 50px;
-}
-
-.add form {
-    gap: 20px;
-
-}
-.add-img-upload img{
-width: 120px;
-
-}
-.add-product-name , .add-product-description{
-    width: max(40%,280px);
-
-}
-.add-product-name input, .add-product-description textarea{
-    padding: 10px;
-}
-.add-category-price{
+.add-form {
     display: flex;
-    gap: 30px;
+    flex-direction: column;
+    gap: var(--space-5);
+    max-width: 620px;
+    padding: var(--space-5);
 }
-.add-category-price select, .add-category-price input{
-max-width: 120px;
-padding: 10px;
-}
-.add-btn{
-    max-width: 120px;
-    padding: 10px;
-    border: none;
-    background-color: tomato;
-    color: white;
-    cursor: pointer;
 
+.add-img-label {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-2);
+    width: fit-content;
+    padding: var(--space-3);
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius);
+    cursor: pointer;
+    transition: border-color var(--transition), background-color var(--transition);
+}
+
+.add-img-label:hover {
+    border-color: var(--brand);
+    background-color: var(--brand-soft);
+}
+
+.add-img-label img {
+    width: 130px;
+    height: 110px;
+    object-fit: cover;
+    border-radius: var(--radius-sm);
+    background-color: var(--surface-2);
+}
+
+.add-img-label span {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+}
+
+.add-hint {
+    font-size: 0.78rem;
+    color: var(--text-faint);
+}
+
+.add-product-description textarea {
+    resize: vertical;
+    min-height: 110px;
+}
+
+.add-category-price {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-4);
+}
+
+.add-actions {
+    display: flex;
+    gap: var(--space-3);
+}
+
+@media (max-width: 640px) {
+    .add-form {
+        padding: var(--space-4);
+        gap: var(--space-4);
+    }
+
+    .add-category-price {
+        grid-template-columns: 1fr;
+    }
+
+    .add-actions {
+        flex-direction: column-reverse;
+    }
+
+    .add-actions .btn {
+        width: 100%;
+    }
+
+    .add-img-label {
+        width: 100%;
+        align-items: center;
+    }
 }

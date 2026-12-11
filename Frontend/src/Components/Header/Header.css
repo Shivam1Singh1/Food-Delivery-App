@@ -1,69 +1,135 @@
 .header {
-    height: 34vw;
-    margin: 30px auto;
-    background: url('/header_img.png') no-repeat;
-    background-size: cover;
     position: relative;
+    margin-top: var(--space-5);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    background-image: url('/header_img.png');
+    background-size: cover;
+    background-position: center;
+    min-height: clamp(320px, 44vw, 520px);
+    display: flex;
+    align-items: center;
+}
+
+/* Scrim keeps the copy readable over any part of the photo, in both themes. */
+.header::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+        100deg,
+        rgba(0, 0, 0, 0.74) 0%,
+        rgba(0, 0, 0, 0.46) 42%,
+        rgba(0, 0, 0, 0.08) 78%
+    );
 }
 
 .header-content {
-    position: absolute;
+    position: relative;
+    max-width: min(620px, 100%);
     display: flex;
     flex-direction: column;
-    align-items: start;
-    gap: 1.5vw;
-    max-width: 50%;
-    bottom: 10%;
-    left: 6vw;
-    animation: fadeIn 2s;
+    align-items: flex-start;
+    gap: var(--space-4);
+    padding: var(--space-6);
+    color: #fff;
 }
 
-.header-content h2 {
-    font-weight: 500;
-    color: white;
-    font-size: max(4.5vw, 22px);
+.header-eyebrow {
+    padding: 5px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.4);
+    border-radius: var(--radius-full);
+    background-color: rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    font-size: var(--text-xs);
+    letter-spacing: 0.02em;
+}
+
+.header-content h1 {
+    font-size: var(--text-3xl);
+    font-weight: 600;
+    line-height: 1.06;
 }
 
 .header-content p {
-    color: white;
-    font-size: 1vw;
+    font-size: clamp(0.9rem, 0.85rem + 0.25vw, 1.05rem);
+    line-height: 1.6;
+    color: rgba(255, 255, 255, 0.88);
 }
 
-.header-content button {
-    border: none;
-    color: #747474;
-    font-weight: 500;
-    padding: 1vw 2.3vw;
-    background-color: white;
-    font-size: max(1vw, 13px);
-    border-radius: 50px;
+.header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    margin-top: var(--space-2);
 }
 
-@media (max-width: 1080px) {
-    .header-content {
-        max-width: 45%;
-    }
+/* The ghost button sits on the photo, so it gets its own glass treatment. */
+.header-actions .btn-ghost {
+    background-color: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.4);
+    color: #fff;
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+}
 
+.header-actions .btn-ghost:hover {
+    background-color: rgba(255, 255, 255, 0.24);
+    border-color: rgba(255, 255, 255, 0.6);
+}
+
+@media (max-width: 860px) {
     .header {
-        background-size: contain;
-        /* Adjust background size for smaller screens */
+        min-height: clamp(300px, 52vw, 420px);
     }
 }
 
-@media (max-width: 750px) {
-    .header-content {
-        max-width: 65%;
+@media (max-width: 640px) {
+    .header {
+        margin-top: var(--space-4);
+        /* Vertical gradient reads better once the copy sits low. */
+        align-items: flex-end;
+        min-height: 360px;
     }
 
+    .header::before {
+        background: linear-gradient(
+            180deg,
+            rgba(0, 0, 0, 0.25) 0%,
+            rgba(0, 0, 0, 0.55) 45%,
+            rgba(0, 0, 0, 0.85) 100%
+        );
+    }
+
+    .header-content {
+        padding: var(--space-5) var(--space-4);
+        gap: var(--space-3);
+    }
+
+    .header-actions {
+        width: 100%;
+    }
+
+    .header-actions .btn {
+        flex: 1 1 140px;
+    }
+}
+
+@media (max-width: 420px) {
     .header-content p {
-        display: none;
+        /* Trims the hero copy so the buttons stay above the fold. */
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
     }
+}
 
-    .header-content button {
-        padding: 2vw 4vw;
-    }
-
-    .header {
-        background-size: cover;
+@media (hover: none) {
+    .header-actions .btn-ghost:hover {
+        background-color: rgba(255, 255, 255, 0.14);
+        border-color: rgba(255, 255, 255, 0.4);
     }
 }

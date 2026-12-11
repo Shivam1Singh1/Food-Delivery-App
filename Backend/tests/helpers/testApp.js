@@ -1,0 +1,192 @@
+/**
+ * Shared test harness.
+ *
+ * Every test file gets its own throwaway mongod and its own database, so a run
+ * can never reach a real cluster: MONGODB_URI is overwritten here before any
+ * app module is imported, and the connection name is asserted afterwards.
+ * The Stripe secrets are dummies and no Stripe HTTP call is ever made -- the
+ * checkout-session reads are stubbed in-process.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+const BACKEND_ROOT = path.resolve(import.meta.dirname, '..', '..');
+
+export const TEST_DB = 'food-del-test';
+export const WEBHOOK_SECRET = 'whsec_test_only';
+
+/** The real uploads folder, which tests must never read, write or delete in. */
+export const REAL_UPLOAD_DIR = path.join(BACKEND_ROOT, 'uploads');
+
+const fromBackend = (specifier) =>
+    import(pathToFileURL(path.join(BACKEND_ROOT, specifier)).href);
+
+/**
+ * Boots a mongod, an Express app and a Stripe stub, and returns everything a
+ * test needs to drive them.
+ */
+export const startTestApp = async () => {
+    const mongod = await MongoMemoryServer.create({ instance: { dbName: TEST_DB } });
+
+    /*
+     * Set before the first app import. dotenv does not overwrite variables that
+     * are already present, so these win over whatever Backend/.env holds --
+     * which is what keeps a real database and real keys out of the tests.
+     */
+    process.env.MONGODB_URI = mongod.getUri(TEST_DB);
+    process.env.JWT_SECRET = 'test-jwt-secret';
+    process.env.STRIPE_SECRET_KEY = 'sk_test_dummy';
+    process.env.STRIPE_WEBHOOK_SECRET = WEBHOOK_SECRET;
+    process.env.NODE_ENV = 'test';
+    process.env.DELIVERY_FEE = '120';
+
+    /*
+     * Uploads go to a temporary folder for the duration of the run. Without
+     * this, a test that posts an image would write into Backend/uploads and a
+     * test of the delete path would unlink a real menu photo.
+     */
+    const uploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'food-del-test-uploads-'));
+    process.env.UPLOAD_DIR = uploadDir;
+
+    /*
+     * The ESM build specifically: stripe ships both, package.json "main" points
+     * at the CJS one, and the controllers do `import 'stripe'` -- so patching
+     * the CJS copy would leave the real HTTP call in place.
+     */
+    const Stripe = (await fromBackend('node_modules/stripe/esm/stripe.esm.node.js')).default;
+    const stripeProbe = new Stripe('sk_test_probe');
+
+    const sessions = new Map();
+    const sessionsProto = Object.getPrototypeOf(stripeProbe.checkout.sessions);
+
+    sessionsProto.retrieve = async (id) => {
+        if (!sessions.has(id)) throw new Error(`stub: unknown checkout session ${id}`);
+        return sessions.get(id);
+    };
+    sessionsProto.create = async (params) => {
+        const id = `cs_test_${sessions.size + 1}_${Date.now()}`;
+        const session = {
+            id,
+            url: `https://stripe.test/checkout/${id}`,
+            payment_status: 'unpaid',
+            status: 'open',
+            client_reference_id: params.client_reference_id,
+            metadata: params.metadata,
+        };
+        sessions.set(id, session);
+        return session;
+    };
+    // Any method still reaching the network is a harness bug, not a silent pass.
+    sessionsProto._makeRequest = () => {
+        throw new Error('stub bypassed: a real Stripe HTTP call was attempted');
+    };
+    Object.getPrototypeOf(stripeProbe.coupons).create = async (params) => ({
+        id: `coupon_test_${Date.now()}`,
+        ...params,
+    });
+
+    const { createApp } = await fromBackend('app.js');
+    const { connectDB } = await fromBackend('config/db.js');
+    const mongoose = (await fromBackend('node_modules/mongoose/index.js')).default;
+
+    await connectDB();
+    assert.equal(
+        mongoose.connection.name,
+        TEST_DB,
+        `tests must run against ${TEST_DB}, not ${mongoose.connection.name}`
+    );
+
+    const server = createApp().listen(0);
+    await new Promise((resolve) => server.once('listening', resolve));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+    const jwt = (await fromBackend('node_modules/jsonwebtoken/index.js')).default;
+
+    const { UPLOAD_DIR } = await fromBackend('config/paths.js');
+    assert.equal(UPLOAD_DIR, uploadDir, 'the app must resolve uploads to the temp directory');
+    assert.notEqual(UPLOAD_DIR, REAL_UPLOAD_DIR, 'tests must not use the real uploads directory');
+
+    return {
+        baseUrl,
+        mongoose,
+        sessions,
+        stripeProbe,
+        uploadDir,
+        /** Filenames currently sitting in the temporary uploads directory. */
+        async uploadedFiles() {
+            return (await fs.readdir(uploadDir)).sort();
+        },
+        models: {
+            user: (await fromBackend('models/userModel.js')).default,
+            food: (await fromBackend('models/foodModel.js')).default,
+            order: (await fromBackend('models/orderModel.js')).default,
+            promo: (await fromBackend('models/promoModel.js')).default,
+        },
+        token: (id, role = 'user') =>
+            jwt.sign({ id: String(id), role }, process.env.JWT_SECRET, { expiresIn: '1h' }),
+        async stop() {
+            server.close();
+            await mongoose.disconnect();
+            await mongod.stop();
+            // Only ever the temp directory, asserted above.
+            await fs.rm(uploadDir, { recursive: true, force: true });
+        },
+    };
+};
+
+/** JSON request helper. Returns the status alongside the parsed body. */
+export const makeClient = (baseUrl) => {
+    const request = async (method, routePath, { body, token, form } = {}) => {
+        const headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+        let payload;
+
+        if (form) {
+            payload = form; // FormData sets its own content-type boundary.
+        } else if (body !== undefined) {
+            headers['Content-Type'] = 'application/json';
+            payload = JSON.stringify(body);
+        }
+
+        const res = await fetch(`${baseUrl}${routePath}`, { method, headers, body: payload });
+        const text = await res.text();
+
+        let parsed;
+        try {
+            parsed = JSON.parse(text);
+        } catch {
+            parsed = { raw: text };
+        }
+
+        return { status: res.status, body: parsed };
+    };
+
+    return {
+        get: (routePath, options) => request('GET', routePath, options),
+        post: (routePath, options) => request('POST', routePath, options),
+    };
+};
+
+/** Fires a genuinely signed webhook, so signature verification is exercised. */
+export const makeWebhookSender = (baseUrl, stripeProbe) => async (type, sessionObject) => {
+    const payload = JSON.stringify({
+        id: `evt_test_${Date.now()}`,
+        type,
+        data: { object: sessionObject },
+    });
+    const signature = stripeProbe.webhooks.generateTestHeaderString({
+        payload,
+        secret: WEBHOOK_SECRET,
+    });
+
+    const res = await fetch(`${baseUrl}/api/order/webhook`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'stripe-signature': signature },
+        body: payload,
+    });
+
+    return { status: res.status, body: await res.json() };
+};

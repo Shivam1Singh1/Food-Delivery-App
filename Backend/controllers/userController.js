@@ -1,68 +1,92 @@
-import userModel from "../models/userModel.js";
-import jwt from "jsonwebtoken";
-import bcrypt from "bcrypt";
-import validator from "validator";
+import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
+import validator from 'validator';
+import userModel from '../models/userModel.js';
+import { config } from '../config/env.js';
+import { asyncHandler, ApiError } from '../utils/asyncHandler.js';
 
-const loginUser = async (req, res) => {
+const createToken = (user) =>
+    jwt.sign({ id: user._id, role: user.role }, config.jwtSecret, {
+        expiresIn: config.jwtExpiresIn,
+    });
+
+const publicUser = (user) => ({
+    id: user._id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+});
+
+export const registerUser = asyncHandler(async (req, res) => {
+    const { name, email, password } = req.body;
+
+    if (!name?.trim() || !email || !password) {
+        throw new ApiError(400, 'Name, email and password are all required');
+    }
+    if (!validator.isEmail(email)) {
+        throw new ApiError(400, 'Please enter a valid email');
+    }
+    if (password.length < 8) {
+        throw new ApiError(400, 'Password must be at least 8 characters');
+    }
+
+    const exists = await userModel.exists({ email: email.toLowerCase() });
+    if (exists) {
+        throw new ApiError(409, 'An account with that email already exists');
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+    const user = await userModel.create({
+        name: name.trim(),
+        email: email.toLowerCase(),
+        password: hashedPassword,
+        // Role is never taken from the request body: that would be privilege escalation.
+        role: 'user',
+    });
+
+    res.status(201).json({ success: true, token: createToken(user), user: publicUser(user) });
+});
+
+export const loginUser = asyncHandler(async (req, res) => {
     const { email, password } = req.body;
-    try {
-        const user = await userModel.findOne({ email });
-        if (!user) {
-            return res.json({ success: false, message: "User doesn't exist" });
-        }
-        const isMatch = await bcrypt.compare(password, user.password);
-        if (!isMatch) {
-            return res.json({ success: false, message: "Invalid credentials" });
-        }
-        const token = createToken(user._id);
-        res.json({ success: true, token });
-    } catch (error) {
-        console.log(error);
-        res.status(500).json({ success: false, message: "Internal server error" });
+
+    if (!email || !password) {
+        throw new ApiError(400, 'Email and password are required');
     }
-};
 
-const registerUser = async (req, res) => {
-    const { name, password, email } = req.body;
-    try {
-        // Check if user already exists
-        const exists = await userModel.findOne({ email });
-        if (exists) {
-            return res.json({ success: false, message: "User already exists" });
-        }
+    const user = await userModel.findOne({ email: email.toLowerCase() }).select('+password');
 
-        // Validate email format
-        if (!validator.isEmail(email)) {
-            return res.json({ success: false, message: "Please enter a valid email" });
-        }
-
-        // Validate password strength
-        if (password.length < 8) {
-            return res.json({ success: false, message: "Please enter a strong password (at least 8 characters)" });
-        }
-
-        // Hash user password
-        const salt = await bcrypt.genSalt(10);
-        const hashedPassword = await bcrypt.hash(password, salt);
-
-        // Create new user
-        const newUser = new userModel({
-            name: name,
-            email: email,
-            password: hashedPassword
-        });
-
-        const user = await newUser.save();
-        const token = createToken(user._id);
-        res.json({ success: true, token });
-    } catch (error) {
-        console.log(error);
-        res.status(500).json({ success: false, message: "Internal server error" });
+    // Same message either way so the endpoint can't be used to enumerate accounts.
+    if (!user || !(await bcrypt.compare(password, user.password))) {
+        throw new ApiError(401, 'Invalid email or password');
     }
-};
 
-const createToken = (id) => {
-    return jwt.sign({ id }, process.env.JWT_SECRET);
-};
+    res.json({ success: true, token: createToken(user), user: publicUser(user) });
+});
 
-export { loginUser, registerUser };
+/** Admin panel login: same credentials, but refuses non-admin accounts. */
+export const loginAdmin = asyncHandler(async (req, res) => {
+    const { email, password } = req.body;
+
+    if (!email || !password) {
+        throw new ApiError(400, 'Email and password are required');
+    }
+
+    const user = await userModel.findOne({ email: email.toLowerCase() }).select('+password');
+
+    if (!user || !(await bcrypt.compare(password, user.password))) {
+        throw new ApiError(401, 'Invalid email or password');
+    }
+    if (user.role !== 'admin') {
+        throw new ApiError(403, 'This account does not have admin access');
+    }
+
+    res.json({ success: true, token: createToken(user), user: publicUser(user) });
+});
+
+/** Lets a client confirm a stored token is still valid on boot. */
+export const getProfile = asyncHandler(async (req, res) => {
+    const user = await userModel.findById(req.user.id);
+    if (!user) throw new ApiError(404, 'User not found');
+    res.json({ success: true, user: publicUser(user) });
+});

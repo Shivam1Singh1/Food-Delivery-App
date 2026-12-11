@@ -1,104 +1,199 @@
-import React, { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { toast } from 'react-toastify';
 import './Add.css';
 import { assets } from '../../assets/assets';
-import axios from "axios";
-import { toast } from 'react-toastify';
-import 'react-toastify/dist/ReactToastify.css';
+import { api, errorMessage } from '../../api/client';
+import useConfig from '../../hooks/useConfig';
 
-const Add = ({ url }) => {
+// category is blank until either the customer picks one or the category list
+// arrives from /api/config, which `selectedCategory` below resolves.
+const EMPTY = { name: '', description: '', price: '', category: '' };
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
-    const [image, setImage] = useState(null);
+const Add = () => {
+    const { categories } = useConfig();
+    const [preview, setPreview] = useState(null);
     const [imageFile, setImageFile] = useState(null);
-    const [data, setData] = useState({
-        name: "",
-        description: "",
-        price: "",
-        category: "Salad"
-    });
+    const [data, setData] = useState(EMPTY);
+    const [submitting, setSubmitting] = useState(false);
+
+    /*
+     * Derived rather than copied into state by an effect: the select shows the
+     * first server category until something else is chosen.
+     */
+    const selectedCategory = data.category || categories[0] || '';
+
+    // An object URL has to be released or the page leaks it on every pick.
+    useEffect(() => () => preview && URL.revokeObjectURL(preview), [preview]);
 
     const onChangeHandler = (event) => {
-        const name = event.target.name;
-        const value = event.target.value;
-        setData(data => ({ ...data, [name]: value }));
+        const { name, value } = event.target;
+        setData((current) => ({ ...current, [name]: value }));
     };
 
     const onImageChangeHandler = (event) => {
-        if (event.target.files && event.target.files[0]) {
-            setImage(URL.createObjectURL(event.target.files[0]));
-            setImageFile(event.target.files[0]);
+        const file = event.target.files?.[0];
+        if (!file) return;
+
+        if (!file.type.startsWith('image/')) {
+            toast.error('Please choose an image file');
+            return;
         }
+        if (file.size > MAX_IMAGE_BYTES) {
+            toast.error('That image is larger than 4 MB');
+            return;
+        }
+
+        if (preview) URL.revokeObjectURL(preview);
+        setPreview(URL.createObjectURL(file));
+        setImageFile(file);
+    };
+
+    const reset = () => {
+        setData(EMPTY);
+        if (preview) URL.revokeObjectURL(preview);
+        setPreview(null);
+        setImageFile(null);
     };
 
     const onSubmitHandler = async (event) => {
         event.preventDefault();
-        const formData = new FormData();
-        formData.append("name", data.name);
-        formData.append("description", data.description);
-        formData.append("price", Number(data.price));
-        formData.append("category", data.category);
-        formData.append("image", imageFile);
 
+        if (!imageFile) {
+            toast.error('An image is required');
+            return;
+        }
+        if (Number(data.price) <= 0) {
+            toast.error('Price must be greater than zero');
+            return;
+        }
+        if (!selectedCategory) {
+            toast.error('Pick a category');
+            return;
+        }
+
+        const formData = new FormData();
+        formData.append('name', data.name);
+        formData.append('description', data.description);
+        formData.append('price', Number(data.price));
+        formData.append('category', selectedCategory);
+        formData.append('image', imageFile);
+
+        setSubmitting(true);
         try {
-            const response = await axios.post(`${url}/api/food/add`, formData);
-            if (response.data.success) {
-                setData({
-                    name: "",
-                    description: "",
-                    price: "",
-                    category: "Salad"
-                });
-                setImage(null);
-                setImageFile(null);
-                toast.success('Product added successfully!');
-            } else {
-                toast.error('Failed to add product.');
-            }
+            // The auth header is attached by the api client; this endpoint is
+            // admin-only now, so an unauthenticated call would be rejected.
+            await api.post('/api/food/add', formData);
+            toast.success('Product added');
+            reset();
         } catch (error) {
-            toast.error('An error occurred.');
+            toast.error(errorMessage(error, 'Could not add that product'));
+        } finally {
+            setSubmitting(false);
         }
     };
 
     return (
         <div className="add">
-            <form className='flex-col' onSubmit={onSubmitHandler}>
+            <div className="page-head">
+                <div>
+                    <h1 className="page-title">Add a dish</h1>
+                    <p className="page-subtitle">It appears on the storefront immediately.</p>
+                </div>
+            </div>
+
+            <form className="add-form card" onSubmit={onSubmitHandler}>
                 <div className="add-img-upload flex-col">
-                    <p>Upload Image</p>
-                    <label htmlFor="image">
-                        <img src={image || assets.upload_area} alt="Upload Area" />
+                    <p className="label">Product image</p>
+                    <label htmlFor="image" className="add-img-label">
+                        <img src={preview ?? assets.upload_area} alt="" />
+                        <span>{preview ? 'Change image' : 'Click to upload'}</span>
                     </label>
-                    <input onChange={onImageChangeHandler} type="file" id="image" hidden required />
+                    <input
+                        onChange={onImageChangeHandler}
+                        type="file"
+                        id="image"
+                        accept="image/png,image/jpeg,image/webp,image/avif"
+                        hidden
+                    />
+                    <span className="add-hint">PNG, JPEG, WebP or AVIF. Up to 4 MB.</span>
                 </div>
+
                 <div className="add-product-name flex-col">
-                    <p>Product name</p>
-                    <input onChange={onChangeHandler} value={data.name} type="text" name="name" placeholder='Type Here' required />
+                    <p className="label">Product name</p>
+                    <input
+                        className="field"
+                        onChange={onChangeHandler}
+                        value={data.name}
+                        type="text"
+                        name="name"
+                        placeholder="e.g. Greek Salad"
+                        required
+                    />
                 </div>
+
                 <div className="add-product-description flex-col">
-                    <p>Product Description</p>
-                    <textarea onChange={onChangeHandler} value={data.description} name="description" placeholder="Write Content" rows="6" required></textarea>
+                    <p className="label">Product description</p>
+                    <textarea
+                        className="field"
+                        onChange={onChangeHandler}
+                        value={data.description}
+                        name="description"
+                        placeholder="What makes this dish good?"
+                        rows="5"
+                        required
+                    />
                 </div>
-                <div className="add-category-price flex-col">
-                    <div className="add-category">
-                        <p>Product Category</p>
-                        <select onChange={onChangeHandler} name="category" value={data.category}>
-                            <option value="Salad">Salad</option>
-                            <option value="Rolls">Rolls</option>
-                            <option value="Deserts">Deserts</option>
-                            <option value="Sandwich">Sandwich</option>
-                            <option value="Cake">Cake</option>
-                            <option value="Pure Veg">Pure Veg</option>
-                            <option value="Pasta">Pasta</option>
-                            <option value="Noodles">Noodles</option>
+
+                <div className="add-category-price">
+                    <div className="flex-col">
+                        <p className="label">Category</p>
+                        <select
+                            className="select"
+                            onChange={onChangeHandler}
+                            name="category"
+                            value={selectedCategory}
+                        >
+                            {categories.map((category) => (
+                                <option value={category} key={category}>
+                                    {category}
+                                </option>
+                            ))}
                         </select>
                     </div>
-                    <div className="add-price">
-                        <p>Product Price</p>
-                        <input onChange={onChangeHandler} value={data.price} type="number" name="price" placeholder='₹100' required />
+
+                    <div className="flex-col">
+                        <p className="label">Price (₹)</p>
+                        <input
+                            className="field"
+                            onChange={onChangeHandler}
+                            value={data.price}
+                            type="number"
+                            name="price"
+                            min="1"
+                            step="1"
+                            placeholder="100"
+                            required
+                        />
                     </div>
                 </div>
-                <button className='add-btn' type='submit'>ADD</button>
+
+                <div className="add-actions">
+                    <button type="submit" className="btn btn-primary" disabled={submitting}>
+                        {submitting ? 'Adding...' : 'Add product'}
+                    </button>
+                    <button
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={reset}
+                        disabled={submitting}
+                    >
+                        Clear
+                    </button>
+                </div>
             </form>
         </div>
     );
-}
+};
 
 export default Add;

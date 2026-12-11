@@ -1,0 +1,2 @@
+/* Home composes Header, ExploreMenu, FoodDisplay and AppDownload, each of
+   which owns its own spacing, so nothing extra is needed here. */

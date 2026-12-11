@@ -1,18 +1,46 @@
 .food-display {
-    margin-top: 30px;
-
+    padding-block: var(--space-4) var(--space-8);
 }
 
-.food-display h2 {
-    font-size: max(2vw, 24px);
-    font-weight: 600;
+.food-display-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-4);
+    margin-bottom: var(--space-5);
+}
 
+.food-display-head h2 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.food-count {
+    font-size: 0.9rem;
+    white-space: nowrap;
 }
 
 .food-display-list {
     display: grid;
+    /* auto-fill + minmax, so no per-breakpoint column counts are needed. */
     grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-    margin-top: 30px;
-    gap: 30px;
-    row-gap: 50px;
+    gap: var(--space-5);
+}
+
+@media (max-width: 640px) {
+    .food-display {
+        padding-bottom: var(--space-7);
+    }
+
+    .food-display-list {
+        grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
+        gap: var(--space-3);
+    }
+}
+
+/* Below this a two-column grid squeezes the cards too hard. */
+@media (max-width: 360px) {
+    .food-display-list {
+        grid-template-columns: 1fr;
+    }
 }

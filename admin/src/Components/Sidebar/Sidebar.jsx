@@ -1,29 +1,39 @@
-import React from 'react';
-import './Sidebar.css';
-import { assets } from '../../assets/assets';
 import { NavLink } from 'react-router-dom';
+import './Sidebar.css';
 
-const { add_icon, order_icon } = assets;
+/*
+ * Emoji rather than the bundled PNGs: there are only two icon images in
+ * assets, so three of these entries would otherwise share a glyph.
+ */
+const LINKS = [
+    { to: '/', label: 'Dashboard', icon: '\u{1F4CA}', end: true },
+    { to: '/add', label: 'Add Items', icon: '➕' },
+    { to: '/list', label: 'List Items', icon: '\u{1F37D}️' },
+    { to: '/orders', label: 'Orders', icon: '\u{1F4E6}' },
+    { to: '/promos', label: 'Promo Codes', icon: '\u{1F39F}️' },
+];
 
-const Sidebar = () => {
-    return (
-        <div className="sidebar">
-            <div className="sidebar-options">
-                <NavLink to='/add' className="sidebar-option">
-                    <img src={add_icon} alt="Add Items Icon" />
-                    <p>Add Items</p>
-                </NavLink>
-                <NavLink to='/list' className="sidebar-option">
-                    <img src={order_icon} alt="List Items Icon" />
-                    <p>List Items</p>
-                </NavLink>
-                <NavLink to='/orders' className="sidebar-option">
-                    <img src={order_icon} alt="Orders Icon" />
-                    <p>Orders</p>
-                </NavLink>
-            </div>
-        </div>
-    );
-};
+const Sidebar = () => (
+    <nav className="sidebar" aria-label="Admin sections">
+        <ul className="sidebar-options">
+            {LINKS.map((link) => (
+                <li key={link.to}>
+                    <NavLink
+                        to={link.to}
+                        end={link.end}
+                        className={({ isActive }) =>
+                            `sidebar-option ${isActive ? 'active' : ''}`
+                        }
+                    >
+                        <span className="sidebar-icon" aria-hidden="true">
+                            {link.icon}
+                        </span>
+                        <span>{link.label}</span>
+                    </NavLink>
+                </li>
+            ))}
+        </ul>
+    </nav>
+);
 
 export default Sidebar;

@@ -1,101 +1,117 @@
-
 .login-popup {
     position: fixed;
-    z-index: 10;
-    width: 100%;
-    height: 100%;
-    background-color: rgba(0, 0, 0, 0.5);
-    display: flex;
-    justify-content: center;
-    align-items: center;
+    inset: 0;
+    z-index: 100;
+    display: grid;
+    place-items: center;
+    padding: var(--space-4);
+    background-color: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(3px);
 }
 
 .login-popup-container {
-    width: 90%;
-    max-width: 400px;
-    color: #333;
-    background-color: #fff;
+    width: min(400px, 100%);
     display: flex;
     flex-direction: column;
-    gap: 20px;
-    padding: 30px;
-    border-radius: 10px;
-    font-size: 14px;
-    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-    animation: fadeIn 0.3s ease-in-out;
+    gap: var(--space-4);
+    padding: var(--space-6);
+    background-color: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
 }
 
 .login-popup-title {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    color: #000;
+    justify-content: space-between;
 }
 
 .login-popup-title h2 {
-    margin: 0;
+    font-size: 1.4rem;
+    font-weight: 600;
 }
 
-.login-popup-title img {
-    width: 20px;
-    cursor: pointer;
+.login-close {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-full);
+    transition: background-color var(--transition);
+}
+
+.login-close:hover {
+    background-color: var(--surface-2);
+}
+
+.login-close img {
+    width: 15px;
+}
+
+[data-theme='dark'] .login-close img {
+    filter: invert(1) brightness(1.6);
 }
 
 .login-popup-inputs {
     display: flex;
     flex-direction: column;
-    gap: 15px;
+    gap: var(--space-3);
 }
 
-.login-popup-container input {
-    outline: none;
-    border: 1px solid #ccc;
-    padding: 10px;
-    border-radius: 5px;
-    font-size: 14px;
-}
-
-.login-popup-container input:focus {
-    border-color: tomato;
-}
-
-.login-popup-container button {
-    border: none;
-    padding: 12px;
-    border-radius: 5px;
-    color: #fff;
-    background-color: tomato;
-    font-size: 16px;
-    cursor: pointer;
-    transition: background-color 0.3s;
-}
-
-.login-popup-container button:hover {
-    background-color: tomato;
+.login-hint {
+    font-size: 0.78rem;
+    color: var(--text-faint);
 }
 
 .login-popup-condition {
     display: flex;
+    min-height: 36px;
     align-items: flex-start;
-    gap: 10px;
-    margin-top: -10px;
-}
-
-.login-popup-condition input {
-    margin-top: 5px;
-}
-
-.login-popup p span {
-    color: tomato;
-    font-weight: 500;
+    gap: var(--space-2);
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    line-height: 1.5;
     cursor: pointer;
 }
 
-@keyframes fadeIn {
-    from {
-        opacity: 0;
+.login-popup-condition input {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    margin-top: 1px;
+    accent-color: var(--brand);
+    cursor: pointer;
+}
+
+.login-switch {
+    font-size: 0.88rem;
+    color: var(--text-muted);
+    text-align: center;
+}
+
+.login-switch button {
+    min-height: 36px;
+    padding-inline: 2px;
+    color: var(--brand);
+    font-weight: 600;
+}
+
+.login-switch button:hover {
+    text-decoration: underline;
+}
+
+@media (max-width: 420px) {
+    .login-popup-container {
+        padding: var(--space-5) var(--space-4);
     }
-    to {
-        opacity: 1;
+}
+
+/* The checkbox glyph stays small, but the whole label is clickable, which
+   is what actually has to be thumb-sized. */
+@media (hover: none) {
+    .login-popup-condition input {
+        width: 20px;
+        height: 20px;
     }
 }

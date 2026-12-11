@@ -1,38 +1,119 @@
 .sidebar {
-    width: 18%;
-    min-height: 100vh;
-    border: 1.5px solid #a9a9a9;
-    border-top: 0;
+    width: var(--sidebar-width);
+    flex-shrink: 0;
+    padding: var(--space-5) var(--space-3);
+    background-color: var(--surface);
+    border-right: 1px solid var(--border);
 }
 
 .sidebar-options {
-    padding-top: 50px;
-    padding-left: 20%;
     display: flex;
     flex-direction: column;
-    gap: 20px;
-    font-size: max(1vw, 10px);
+    gap: var(--space-1);
+    position: sticky;
+    top: calc(var(--nav-height) + var(--space-5));
 }
 
 .sidebar-option {
     display: flex;
     align-items: center;
-    gap: 12px;
-    border: 1px solid #a9a9a9;
-    border-right: 0;
-    padding: 8px 10px;
-    border-radius: 3px 0px 0px 3px;
-    cursor: pointer;
+    gap: var(--space-3);
+    min-height: var(--tap);
+    padding: 11px 14px;
+    border-radius: var(--radius-sm);
+    font-size: 0.92rem;
+    color: var(--text-muted);
+    transition: background-color var(--transition), color var(--transition);
+}
 
+.sidebar-option:hover {
+    background-color: var(--surface-2);
+    color: var(--text);
 }
 
 .sidebar-option.active {
-    background-color: #fff0ed;
-    border-color: red;
+    background-color: var(--brand-soft);
+    color: var(--brand);
+    font-weight: 500;
 }
 
-@media (max-width:900px) {
-    .sidebar-option p {
-        display: none;
+.sidebar-icon {
+    width: 20px;
+    font-size: 1.05rem;
+    line-height: 1;
+    text-align: center;
+    flex-shrink: 0;
+}
+
+/*
+ * On phones the rail would eat a third of the width, so it becomes a fixed
+ * bottom tab bar instead: the five sections stay one tap away.
+ */
+@media (max-width: 860px) {
+    .sidebar {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 40;
+        width: 100%;
+        height: calc(var(--bottom-nav-height) + var(--safe-b));
+        padding: 0;
+        padding-bottom: var(--safe-b);
+        border-right: none;
+        border-top: 1px solid var(--border);
+        box-shadow: 0 -2px 16px rgba(0, 0, 0, 0.06);
+    }
+
+    .sidebar-options {
+        position: static;
+        flex-direction: row;
+        gap: 0;
+        height: var(--bottom-nav-height);
+    }
+
+    .sidebar-options li {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .sidebar-option {
+        flex-direction: column;
+        justify-content: center;
+        gap: 3px;
+        height: 100%;
+        padding: var(--space-1) 2px;
+        border-radius: 0;
+        font-size: 0.66rem;
+        text-align: center;
+        line-height: 1.1;
+    }
+
+    .sidebar-option span:last-child {
+        width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .sidebar-option.active {
+        background-color: transparent;
+        /* A top rule reads as a tab indicator rather than a filled pill. */
+        box-shadow: inset 0 2px 0 var(--brand);
+    }
+
+    .sidebar-icon {
+        font-size: 1.15rem;
+    }
+}
+
+@media (hover: none) {
+    .sidebar-option:hover {
+        background-color: transparent;
+        color: var(--text-muted);
+    }
+
+    .sidebar-option.active:hover {
+        color: var(--brand);
     }
 }

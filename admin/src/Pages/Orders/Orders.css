@@ -1,115 +1,153 @@
-/* Orders.css */
-
-.order.add {
-    padding: 20px;
-    background-color: #f9f9f9;
-    border-radius: 10px;
-    box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
-    max-width: 800px;
-    margin: auto;
+.orders-controls {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
 }
 
-.order.add h3 {
-    text-align: center;
-    color: tomato;
-    font-size: 24px;
-    margin-bottom: 20px;
+.orders-filter {
+    width: auto;
+    min-width: 170px;
 }
 
 .order-list {
     display: flex;
     flex-direction: column;
-    gap: 15px;
+    gap: var(--space-4);
 }
 
 .order-item {
-    background-color: #fff;
-    padding: 15px;
-    border-radius: 8px;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    display: grid;
+    grid-template-columns: 48px minmax(0, 2.2fr) 1fr 1fr;
+    align-items: start;
+    gap: var(--space-4);
+    padding: var(--space-5);
+}
+
+.order-icon {
+    width: 42px;
+    height: 42px;
+}
+
+.order-body {
     display: flex;
-    align-items: center;
-    gap: 20px;
-    border-left: 5px solid tomato;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
 }
 
-.order-item img {
-    width: 50px;
-    height: 50px;
-    object-fit: cover;
-    border-radius: 50%;
-}
-
-.order-item div {
-    flex: 1;
-}
-
-.order-item-food, .order-item-name, .order-item-address p, .order-item-phone {
-    margin: 0;
-    padding: 2px 0;
-    font-size: 14px;
-    color: #666;
+.order-item-food {
+    font-size: 0.92rem;
+    font-weight: 500;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
 }
 
 .order-item-name {
-    font-weight: bold;
-    font-size: 16px;
-    color: #333;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--text);
 }
 
-.order-item select {
-    padding: 5px;
-    border-radius: 4px;
-    border: 1px solid tomato;
-    background-color: #fff;
-    color: #333;
+.order-item-address,
+.order-item-phone {
+    font-size: 0.82rem;
+    line-height: 1.5;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
 }
 
-.order-item select:focus {
-    outline: none;
-    border-color: tomato;
-    box-shadow: 0 0 5px rgba(255, 99, 71, 0.5);
+.order-meta {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
 }
 
-/* Media Queries */
-@media (max-width: 900px) {
-    .order.add {
-        padding: 15px;
-    }
+.order-count {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+}
 
-    .order.add h3 {
-        font-size: 20px;
-    }
+.order-amount {
+    font-size: var(--text-lg);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
 
-    .order-list {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 15px;
-    }
+.order-date {
+    font-size: var(--text-xs);
+    color: var(--text-faint);
+}
 
+.order-status {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.order-skeleton {
+    height: 150px;
+    border-radius: var(--radius);
+}
+
+@media (max-width: 1100px) {
     .order-item {
-        flex: 1 1 calc(33.333% - 10px);
-        flex-direction: column;
-        align-items: flex-start;
-        padding: 10px;
+        grid-template-columns: 44px minmax(0, 1fr) auto;
     }
 
-    .order-item img {
-        width: 40px;
-        height: 40px;
-        margin-bottom: 10px;
+    .order-status {
+        grid-column: 2 / -1;
+        flex-direction: row;
+        align-items: center;
+        flex-wrap: wrap;
     }
 
-    .order-item-food, .order-item-name, .order-item-address p, .order-item-phone {
-        font-size: 12px;
+    .order-status .select {
+        width: auto;
+        min-width: 160px;
     }
+}
 
-    .order-item-name {
-        font-size: 14px;
-    }
-
-    .order-item select {
+@media (max-width: 860px) {
+    .orders-controls {
         width: 100%;
-        font-size: 14px;
+    }
+
+    .orders-filter {
+        flex: 1;
+        min-width: 0;
+    }
+}
+
+@media (max-width: 640px) {
+    .order-item {
+        grid-template-columns: 36px minmax(0, 1fr);
+        gap: var(--space-3);
+        padding: var(--space-4);
+    }
+
+    .order-icon {
+        width: 32px;
+        height: 32px;
+    }
+
+    .order-meta {
+        grid-column: 1 / -1;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: var(--space-2) var(--space-3);
+        padding-top: var(--space-2);
+        border-top: 1px solid var(--border);
+    }
+
+    .order-status {
+        grid-column: 1 / -1;
+    }
+
+    .order-status .select {
+        width: 100%;
     }
 }

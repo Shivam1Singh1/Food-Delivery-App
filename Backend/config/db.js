@@ -1,5 +1,11 @@
-import mongoose from "mongoose"
+import mongoose from 'mongoose';
+import { config } from './env.js';
 
 export const connectDB = async () => {
-    await mongoose.connect('mongodb+srv://shivamsingh16mar:rJNUQJSVuNwYSGtI@cluster0.wtli9no.mongodb.net/food-del').then(() => console.log("DB Connected"));
-}
+    mongoose.connection.on('connected', () => console.log('DB Connected'));
+    mongoose.connection.on('error', (error) => console.error('DB error:', error.message));
+
+    await mongoose.connect(config.mongoUri, {
+        serverSelectionTimeoutMS: 10000,
+    });
+};

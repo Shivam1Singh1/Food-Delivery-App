@@ -1,38 +1,77 @@
-import React, { useState } from 'react';
-import Navbar from './Components/Navabr/Navbar';
+import { useState } from 'react';
 import { Route, Routes } from 'react-router-dom';
-import PlaceOrder from './Pages/PlaceOrder/PlaceOrder';
-import Home from './Pages/Home/Home';
-import Cart from './Pages/Cart/Cart';
+import { Toaster } from 'react-hot-toast';
+
+import Navbar from './Components/Navbar/Navbar';
 import Footer from './Components/Footer/Footer';
 import LoginPopup from './Components/LoginPopup/LoginPopup';
+import ProtectedRoute from './Components/ProtectedRoute/ProtectedRoute';
+
+import Home from './Pages/Home/Home';
+import Cart from './Pages/Cart/Cart';
+import PlaceOrder from './Pages/PlaceOrder/PlaceOrder';
 import Verify from './Pages/Verify/Verify';
 import MyOrders from './Pages/MyOrders/MyOrders';
-
-
-
-
+import NotFound from './Pages/NotFound/NotFound';
 
 const App = () => {
   const [showLogin, setShowLogin] = useState(false);
 
   return (
     <>
-      {showLogin ? <LoginPopup setShowLogin={setShowLogin} /> : null}
-      <div className='app'>
-        <Navbar setShowLogin={setShowLogin} />
-        <Routes>
-          <Route path='/' element={<Home />} />
-          <Route path='/cart' element={<Cart />} />
-          <Route path='/order' element={<PlaceOrder />} />
-          <Route path='verify' element={<Verify/>}/>
-          <Route path='myorders' element={<MyOrders/>} />
-        </Routes>
+      <Toaster
+        position="top-center"
+        toastOptions={{
+          style: {
+            background: 'var(--surface)',
+            color: 'var(--text)',
+            border: '1px solid var(--border)',
+            borderRadius: 'var(--radius-sm)',
+            boxShadow: 'var(--shadow)',
+          },
+        }}
+      />
 
-      </div>
+      {showLogin && <LoginPopup setShowLogin={setShowLogin} />}
+
+      <Navbar setShowLogin={setShowLogin} />
+
+      <main className="app">
+        <Routes>
+          <Route path="/" element={<Home setShowLogin={setShowLogin} />} />
+          <Route path="/cart" element={<Cart setShowLogin={setShowLogin} />} />
+          {/* Leading slashes added: "verify" and "myorders" were relative paths before. */}
+          <Route
+            path="/order"
+            element={
+              <ProtectedRoute setShowLogin={setShowLogin}>
+                <PlaceOrder />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/verify"
+            element={
+              <ProtectedRoute setShowLogin={setShowLogin}>
+                <Verify />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/myorders"
+            element={
+              <ProtectedRoute setShowLogin={setShowLogin}>
+                <MyOrders />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </main>
+
       <Footer />
     </>
   );
-}
+};
 
 export default App;

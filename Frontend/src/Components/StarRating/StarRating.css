@@ -1,0 +1,73 @@
+.star-rating {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.stars {
+    display: inline-flex;
+    gap: 1px;
+}
+
+.star {
+    position: relative;
+    display: inline-block;
+    line-height: 1;
+}
+
+.star-bg {
+    color: var(--surface-3);
+}
+
+.star-fg {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    color: #f5a623;
+    white-space: nowrap;
+}
+
+.star-btn {
+    display: grid;
+    place-items: center;
+    /* Each star needs a tappable box of its own, not just the glyph. */
+    min-width: 28px;
+    min-height: 28px;
+    line-height: 1;
+    transition: transform var(--transition);
+}
+
+.stars.interactive .star-btn:hover {
+    transform: scale(1.18);
+}
+
+.star-rating-sm .star {
+    font-size: 0.95rem;
+}
+
+.star-rating-md .star {
+    font-size: 1.25rem;
+}
+
+.rating-value {
+    font-weight: 600;
+    color: var(--text);
+}
+
+.rating-count {
+    color: var(--text-faint);
+}
+
+/* Touch pointers get the full target size. */
+@media (hover: none) {
+    .star-btn {
+        min-width: 34px;
+        min-height: 34px;
+    }
+
+    .stars.interactive .star-btn:hover {
+        transform: none;
+    }
+}
