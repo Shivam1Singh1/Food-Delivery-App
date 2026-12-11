@@ -20,6 +20,10 @@ A full-stack food-ordering platform built on the MERN stack. It consists of thre
 - Order history with a delivery status timeline.
 - Star ratings on menu items.
 - Protected routes for authenticated-only pages.
+- Saved delivery addresses: add, edit, delete, set a default and pick one at checkout.
+- Cancel an order while it is still `Order Placed`, with an automatic Stripe refund.
+- Live order status by polling, which pauses while the tab is hidden.
+- Password reset by emailed single-use link.
 
 ### Admin console
 - Email/password admin login, separate from the customer flow.
@@ -27,6 +31,8 @@ A full-stack food-ordering platform built on the MERN stack. It consists of thre
 - Add menu items with image upload; list, update and remove them.
 - View all orders and advance their delivery status.
 - Create, toggle and remove promo codes.
+- Edit a dish, replace its photo and mark it in or out of stock.
+- Cancel a paid order, which refunds through Stripe, and retry a failed refund.
 
 ### API
 - JWT authentication with role separation (`user` / `admin`).
@@ -36,6 +42,9 @@ A full-stack food-ordering platform built on the MERN stack. It consists of thre
 - Stripe webhook handling with raw-body signature verification.
 - Static image serving for uploaded menu photos.
 - Health and runtime-config endpoints.
+- Order and password-reset email over SMTP — optional, and never blocking a request.
+- Conditional writes throughout, so payment settlement, cancellation and refunds stay
+  exactly-once under concurrent requests and webhook retries.
 
 ---
 
@@ -72,7 +81,7 @@ Food-Delivery-App/
 │   ├── routes/                One router per resource
 │   ├── middleware/            auth, admin, errorHandler, rateLimit, upload
 │   ├── utils/asyncHandler.js  asyncHandler + ApiError
-│   └── scripts/               seedAdmin.js, seedPromos.js
+│   └── scripts/               seedAdmin.js, seedPromos.js, seedFood.js
 ├── Frontend/src/
 │   ├── Pages/                 Home, Cart, PlaceOrder, Verify, MyOrders, NotFound
 │   ├── Components/            Navbar, Header, ExploreMenu, FoodDisplay, FoodItem,
@@ -93,9 +102,9 @@ Food-Delivery-App/
 
 | Model | Key fields |
 |---|---|
-| **user** | `name`, `email` (unique), `password` (hashed, `select: false`), `role` (`user` \| `admin`), `cartData` |
+| **user** | `name`, `email` (unique), `password` (hashed, `select: false`), `role` (`user` \| `admin`), `cartData`, `addresses[]`, `tokenVersion`, `passwordResetTokenHash` |
 | **food** | `name`, `description`, `price`, `image`, `category` (enum), `isAvailable`, `ratingAverage`, `ratingCount`, `ratings[]` |
-| **order** | `items[]` (foodId, name, price, image, quantity), delivery `address` (name, email, street, city, state, zip, country, phone), amount, status, payment |
+| **order** | `items[]` (foodId, name, price, image, quantity), delivery `address` (its own copy, so later edits to a saved address do not rewrite history), amount, status, payment, `stripePaymentIntentId`, `refund{status,…}`, `emailsSent[]` |
 | **promo** | `code` (unique), `type` (`percent` \| `flat`), `value`, `minOrder`, `maxDiscount`, `active`, `expiresAt`, `usageLimit`, `usedCount` |
 
 Order statuses flow through `Order Placed → Food Processing → Out for delivery → Delivered`, with `Cancelled` as a separate terminal state.
@@ -113,6 +122,13 @@ Base URL: `http://localhost:4000`
 | POST | `/login` | — | Customer login (rate-limited) |
 | POST | `/admin/login` | — | Admin login (rate-limited) |
 | GET | `/me` | user | Current profile |
+| POST | `/forgot-password` | — | Email a reset link (rate-limited; same answer either way) |
+| POST | `/reset-password` | — | Consume a reset token and set a new password |
+| GET | `/addresses` | user | The caller's saved addresses |
+| POST | `/addresses/add` | user | Save an address |
+| POST | `/addresses/update` | user | Edit one of the caller's addresses |
+| POST | `/addresses/remove` | user | Delete one |
+| POST | `/addresses/default` | user | Make one the default |
 
 ### Food — `/api/food`
 | Method | Path | Auth | Purpose |
@@ -132,10 +148,13 @@ Base URL: `http://localhost:4000`
 | POST | `/place` | user | Create an order and a Stripe session |
 | POST | `/verify` | user | Confirm payment on return from Stripe |
 | POST | `/userorders` | user | The caller's orders |
+| POST | `/reorder` | user | Put a past order back in the cart at current prices |
+| POST | `/cancel` | user | Cancel while still `Order Placed`, and refund |
 | GET | `/list` | admin | All orders |
-| POST | `/status` | admin | Advance delivery status |
+| POST | `/status` | admin | Advance delivery status (cancelling refunds too) |
 | GET | `/stats` | admin | Dashboard statistics |
-| POST | `/webhook` | Stripe | Signature-verified payment webhook |
+| POST | `/refund/retry` | admin | Retry a failed or abandoned refund |
+| POST | `/webhook` | Stripe | Signature-verified payment and refund webhooks |
 
 ### Promos — `/api/promo`
 | Method | Path | Auth | Purpose |
@@ -226,9 +245,16 @@ cd admin && npm run dev          # http://localhost:5174
 
 ```bash
 cd Backend
+npm run seed          # all three of the below
 npm run seed:admin    # creates the admin account from ADMIN_* variables
 npm run seed:promos   # inserts sample promo codes
+npm run seed:food     # builds the menu from the photos in uploads/
 ```
+
+Every seed script is idempotent, so re-running one is safe: existing admins,
+promo codes and dishes are skipped rather than duplicated. `seed:food` matches
+photos by the `food_<n>` suffix in their filename and ignores a second copy of
+the same number.
 
 ### Stripe webhooks in development
 
@@ -247,3 +273,51 @@ cd Frontend && npm run build     # dist/
 cd ../admin && npm run build     # dist/
 cd ../Backend && npm start
 ```
+
+Both clients inline `VITE_BACKEND_URL` at build time, so an image or a `dist/`
+built against one API URL cannot be repointed afterwards — rebuild instead.
+
+---
+
+## Deployment
+
+### Docker
+
+```bash
+cp Backend/.env.example Backend/.env    # fill in the Stripe keys at least
+docker compose up --build
+docker compose exec api npm run seed
+```
+
+| Service | Port | Notes |
+|---|---|---|
+| `mongo` | — | Data on the `mongo-data` volume |
+| `api` | 4000 | Uploads on the `uploads` volume, so photos survive a redeploy |
+| `storefront` | 5173 | Static bundle behind nginx |
+| `admin` | 5174 | Static bundle behind nginx |
+
+Compose sets `MONGODB_URI` itself, because inside the network the database is
+`mongo` rather than `localhost`; everything else is read from `Backend/.env`.
+Point the clients at a public API with `VITE_BACKEND_URL`, and set
+`FRONTEND_URL` and `ALLOWED_ORIGINS` to the real origins before going live —
+the Stripe return URL and the CORS allow-list both come from them.
+
+Each nginx image rewrites unknown paths to `index.html`, without which
+`/verify`, `/myorders` and `/reset-password` would 404 on a refresh.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs the API tests, lints and builds both clients,
+and builds all three Docker images on every push and pull request. The test
+job needs no secrets: the harness supplies its own database and stubs.
+
+### Before going live
+
+- Rotate anything that ever sat in a committed `.env` — the MongoDB
+  credentials, `JWT_SECRET` and the Stripe keys. Deleting the file does not
+  remove it from the history.
+- Set a real `STRIPE_WEBHOOK_SECRET` from the Stripe dashboard endpoint, not
+  from `stripe listen`, which prints a different secret per session.
+- Fill the `SMTP_*` variables, or leave `SMTP_HOST` empty and accept that no
+  email is sent.
+- Serve over HTTPS, and keep `ALLOWED_ORIGINS` to the exact origins.

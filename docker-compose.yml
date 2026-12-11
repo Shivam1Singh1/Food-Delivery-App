@@ -1,0 +1,72 @@
+# Brings the whole stack up locally: database, API and both clients.
+#
+#   cp Backend/.env.example Backend/.env   # fill in the Stripe keys
+#   docker compose up --build
+#   docker compose exec api npm run seed   # admin, promo codes and the menu
+#
+# MONGODB_URI is set here rather than read from Backend/.env, because inside
+# the network the database is "mongo", not localhost.
+
+services:
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      # The API waits for this, so it never starts against a database that is
+      # still coming up.
+      test: ['CMD', 'mongosh', '--quiet', '--eval', "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  api:
+    build:
+      context: ./Backend
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    env_file:
+      - ./Backend/.env
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      MONGODB_URI: mongodb://mongo:27017/food-del
+      UPLOAD_DIR: /app/uploads
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:5174}
+    ports:
+      - '4000:4000'
+    volumes:
+      # Menu photos outlive the container.
+      - uploads:/app/uploads
+
+  storefront:
+    build:
+      context: ./Frontend
+      args:
+        # Baked into the bundle at build time, so changing it needs a rebuild.
+        VITE_BACKEND_URL: ${VITE_BACKEND_URL:-http://localhost:4000}
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - '5173:80'
+
+  admin:
+    build:
+      context: ./admin
+      args:
+        VITE_BACKEND_URL: ${VITE_BACKEND_URL:-http://localhost:4000}
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - '5174:80'
+
+volumes:
+  mongo-data:
+  uploads:

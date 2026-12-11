@@ -159,3 +159,10 @@
     color: var(--muted);
     overflow-wrap: anywhere;
 }
+
+/* A refund failure reason should not stretch the status column on a phone. */
+@media (max-width: 640px) {
+    .order-refund-error {
+        max-width: none;
+    }
+}

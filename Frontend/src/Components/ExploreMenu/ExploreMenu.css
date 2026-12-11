@@ -26,19 +26,27 @@
 }
 
 .category-chip {
-    flex: 0 0 auto;
+    /*
+     * Grow into whatever the row has left over, so the strip fills the
+     * container instead of stopping short of it -- nine 88px chips only
+     * reach about 984px of a 1192px row. Never shrink, so once the chips
+     * stop fitting the row overflows and becomes the scroll rail below
+     * rather than squeezing them. Sizing by basis rather than a fixed
+     * width also means a different number of categories still spreads
+     * evenly, and the list is server-driven.
+     */
+    flex: 1 0 100px;
     scroll-snap-align: start;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: var(--space-2);
-    width: 88px;
 }
 
 .category-chip img,
 .chip-all {
-    width: 72px;
-    height: 72px;
+    width: 96px;
+    height: 96px;
     border-radius: var(--radius-full);
     object-fit: cover;
     border: 2px solid transparent;
@@ -100,13 +108,14 @@
     }
 
     .category-chip {
-        width: 72px;
+        /* Basis, not width: flex-basis is what sizes a flex item. */
+        flex-basis: 80px;
     }
 
     .category-chip img,
     .chip-all {
-        width: 62px;
-        height: 62px;
+        width: 76px;
+        height: 76px;
     }
 }
 

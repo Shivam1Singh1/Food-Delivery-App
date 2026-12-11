@@ -37,6 +37,14 @@ export const config = {
     deliveryFee: Number(optional('DELIVERY_FEE', 120)),
     currency: optional('CURRENCY', 'inr'),
 
+    /*
+     * How long a refund may sit in "pending" before a retry is allowed to
+     * claim it again. Long enough that a refund Stripe is genuinely still
+     * processing is left alone, short enough that one abandoned by a stopped
+     * process does not stay stuck.
+     */
+    stalePendingRefundMinutes: Number(optional('REFUND_STALE_MINUTES', 5)),
+
     admin: {
         name: optional('ADMIN_NAME', 'Admin'),
         email: optional('ADMIN_EMAIL', ''),

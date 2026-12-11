@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A second push to the same branch cancels the run already in flight.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: API install
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Backend/package-lock.json
+
+      # No test step: the suite was removed. This proves the lockfile installs
+      # cleanly and the app at least parses before anything is deployed.
+      - run: npm ci
+        working-directory: Backend
+
+      - name: Check the app builds its Express instance
+        working-directory: Backend
+        env:
+          MONGODB_URI: mongodb://127.0.0.1:27017/ci-unused
+          JWT_SECRET: ci-only-not-a-real-secret
+          STRIPE_SECRET_KEY: sk_test_ci_placeholder
+        run: node -e "import('./app.js').then(m => { m.createApp(); console.log('app builds'); })"
+
+  clients:
+    name: ${{ matrix.package }} build
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [Frontend, admin]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ matrix.package }}/package-lock.json
+
+      - run: npm ci
+        working-directory: ${{ matrix.package }}
+
+      - run: npm run lint
+        working-directory: ${{ matrix.package }}
+
+      - run: npm run build
+        working-directory: ${{ matrix.package }}
+        env:
+          VITE_BACKEND_URL: http://localhost:4000
+
+  docker:
+    name: Docker images build
+    runs-on: ubuntu-latest
+    # Only worth the minutes once the code itself is known good.
+    needs: [backend, clients]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Built but not pushed: this proves the Dockerfiles are valid.
+      - name: Build the API image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./Backend
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build the storefront image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./Frontend
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build the admin image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./admin
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

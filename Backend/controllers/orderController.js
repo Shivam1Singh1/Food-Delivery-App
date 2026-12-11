@@ -24,7 +24,7 @@ const stripe = new Stripe(config.stripeSecretKey);
  * process that claimed it may have died before recording an outcome -- so a
  * retry is allowed to claim it again.
  */
-const STALE_PENDING_REFUND_MS = 5 * 60 * 1000;
+const STALE_PENDING_REFUND_MS = config.stalePendingRefundMinutes * 60 * 1000;
 
 /**
  * Resolves the delivery address for a new order.

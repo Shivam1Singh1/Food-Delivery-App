@@ -12,27 +12,27 @@
    out literally, but no other values should appear.
    ============================================================ */
 :root {
-  /* Brand */
+  /* Brand stays as it is: the theme changes around it, not it. */
   --brand: #ff4f32;
   --brand-hover: #e63c20;
   --brand-soft: #fff1ed;
   --brand-ring: rgba(255, 79, 50, 0.32);
 
-  /* Surfaces */
-  --bg: #fdfcfb;
-  --surface: #ffffff;
-  --surface-2: #f6f5f3;
-  --surface-3: #ededea;
+  /* Surfaces: white cards on violet, deepening as they recede. */
+  --bg: #f2ecff;
+  --surface: #fdfbff;
+  --surface-2: #e9e0fd;
+  --surface-3: #dacefa;
 
-  /* Text */
-  --text: #1a1715;
-  --text-muted: #6b6560;
-  --text-faint: #9a938c;
+  /* Text carries the same violet, so it never reads as flat grey. */
+  --text: #1b1133;
+  --text-muted: #554a7e;
+  --text-faint: #8b7fb6;
   --on-brand: #ffffff;
 
   /* Lines */
-  --border: #e6e3df;
-  --border-strong: #d2cec9;
+  --border: #dcd0f6;
+  --border-strong: #bdaae8;
 
   /* Status */
   --success: #16a34a;
@@ -86,23 +86,26 @@
 }
 
 [data-theme='dark'] {
+  /* Night is black and silver around the brand, which does not change. */
   --brand: #ff6b50;
   --brand-hover: #ff8166;
   --brand-soft: #2d1b16;
   --brand-ring: rgba(255, 107, 80, 0.36);
 
-  --bg: #14110f;
-  --surface: #1d1917;
-  --surface-2: #262220;
-  --surface-3: #332d2a;
+  /* Black base, with every layer above it lifted toward silver. */
+  --bg: #08090b;
+  --surface: #171a1f;
+  --surface-2: #232830;
+  --surface-3: #323842;
 
-  --text: #f5f2ef;
-  --text-muted: #a8a09a;
-  --text-faint: #7d756f;
+  --text: #eef1f6;
+  --text-muted: #c6ccd8;
+  --text-faint: #97a0ae;
   --on-brand: #1a1715;
 
-  --border: #332d2a;
-  --border-strong: #463f3a;
+  /* Silver edges are what separate the layers once they are this close. */
+  --border: #3a414c;
+  --border-strong: #566070;
 
   --success: #4ade80;
   --success-soft: #16281d;

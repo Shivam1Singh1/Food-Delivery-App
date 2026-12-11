@@ -192,3 +192,29 @@
 .list-actions .btn {
     white-space: nowrap;
 }
+
+/*
+ * The mobile layouts above place a named `action` cell and expect the button
+ * to be the grid child filling it. Grouping Edit / availability / Remove put a
+ * wrapper in that position, so the wrapper has to claim the cell -- otherwise
+ * the row auto-places onto an extra implicit line and the action column sits
+ * empty.
+ */
+@media (max-width: 860px) {
+    .list-actions {
+        grid-area: action;
+        align-self: center;
+        flex-direction: column;
+        align-items: stretch;
+    }
+}
+
+/* Narrower still, the action cell is a full-width row under the dish. */
+@media (max-width: 420px) {
+    .list-actions {
+        flex-direction: row;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        align-items: center;
+    }
+}

@@ -116,3 +116,38 @@
     gap: 8px;
     width: 100%;
 }
+
+/*
+ * Narrow screens. The two-up fields stack, and the action row loses the
+ * indent that keeps it under the radio on a wide card -- at this width the
+ * indent costs more than the alignment is worth.
+ */
+@media (max-width: 560px) {
+    .address-fields .field.half {
+        flex: 1 1 100%;
+    }
+
+    .address-card-actions {
+        padding-left: var(--space-3);
+        gap: var(--space-4);
+    }
+
+    .address-card-head {
+        gap: 4px;
+    }
+}
+
+/* Below this the three actions no longer fit on one line. */
+@media (max-width: 360px) {
+    .address-card-actions {
+        padding-left: 0;
+    }
+
+    .address-fields-actions {
+        flex-direction: column;
+    }
+
+    .address-fields-actions .btn {
+        width: 100%;
+    }
+}
