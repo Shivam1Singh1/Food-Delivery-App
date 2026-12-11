@@ -4,6 +4,8 @@ import {
     registerUser,
     loginAdmin,
     getProfile,
+    forgotPassword,
+    resetPassword,
     listAddresses,
     addAddress,
     updateAddress,
@@ -11,13 +13,17 @@ import {
     setDefaultAddress,
 } from '../controllers/userController.js';
 import authMiddleware from '../middleware/auth.js';
-import { authLimiter } from '../middleware/rateLimit.js';
+import { authLimiter, passwordResetLimiter } from '../middleware/rateLimit.js';
 
 const userRouter = express.Router();
 
 userRouter.post('/register', authLimiter, registerUser);
 userRouter.post('/login', authLimiter, loginUser);
 userRouter.post('/admin/login', authLimiter, loginAdmin);
+// Both reset routes handle a credential, so they get the stricter limiter.
+userRouter.post('/forgot-password', passwordResetLimiter, forgotPassword);
+userRouter.post('/reset-password', passwordResetLimiter, resetPassword);
+
 userRouter.get('/me', authMiddleware, getProfile);
 
 // Saved addresses. Each handler is scoped to the caller's own document.

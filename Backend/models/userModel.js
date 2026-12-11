@@ -34,6 +34,25 @@ const userSchema = new mongoose.Schema(
         role: { type: String, enum: ['user', 'admin'], default: 'user' },
         cartData: { type: Object, default: {} },
         addresses: { type: [savedAddressSchema], default: [] },
+
+        /*
+         * Bumped on a password reset, and carried inside every JWT. A token
+         * whose version no longer matches is refused, which is how old logins
+         * stop working the moment a password changes.
+         *
+         * Defaulting to 0 is deliberate: a token issued before this existed
+         * carries no version, reads as 0, and matches a user who has never
+         * reset -- so nobody is signed out until they actually reset.
+         */
+        tokenVersion: { type: Number, default: 0 },
+
+        /*
+         * Only the hash of the reset token is stored. The token itself exists
+         * in one place only: the link in the email.
+         */
+        passwordResetTokenHash: { type: String, default: null, select: false },
+        passwordResetExpiresAt: { type: Date, default: null, select: false },
+        passwordChangedAt: { type: Date, default: null },
     },
     { minimize: false, timestamps: true }
 );

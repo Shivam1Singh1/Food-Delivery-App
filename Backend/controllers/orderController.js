@@ -15,6 +15,7 @@ import {
 } from '../config/constants.js';
 import { asyncHandler, ApiError } from '../utils/asyncHandler.js';
 import { validateAddress } from '../utils/address.js';
+import { queueOrderEmail, EMAIL_KEYS } from '../utils/orderEmails.js';
 
 const stripe = new Stripe(config.stripeSecretKey);
 
@@ -266,10 +267,20 @@ const markOrderPaid = async (orderId, { paymentIntentId } = {}) => {
         { returnDocument: 'after' }
     );
 
-    // Already paid, or no such order: the side effects ran in whichever call
-    // claimed it, so they must not run again here.
     if (!claimed) {
-        return { order: await orderModel.findById(orderId), changed: false };
+        // Already paid, or no such order: the money side effects ran in
+        // whichever call claimed it and must not run again here.
+        const existing = await orderModel.findById(orderId);
+
+        /*
+         * The confirmation is still offered, though. Its own claim is what
+         * makes it exactly-once -- so a replayed webhook delivers the mail if
+         * an earlier send failed and released the claim, and does nothing at
+         * all if one already went out.
+         */
+        if (existing?.payment) queueOrderEmail(existing, 'paid', EMAIL_KEYS.paid);
+
+        return { order: existing, changed: false };
     }
 
     await userModel.findByIdAndUpdate(claimed.userId, { cartData: {} });
@@ -277,6 +288,13 @@ const markOrderPaid = async (orderId, { paymentIntentId } = {}) => {
     if (claimed.promoCode) {
         await promoModel.updateOne({ code: claimed.promoCode }, { $inc: { usedCount: 1 } });
     }
+
+    /*
+     * Only the caller that won the claim above reaches this line, so the
+     * confirmation is queued once however many settlement paths fire -- and
+     * the key makes a replayed webhook a no-op even so.
+     */
+    queueOrderEmail(claimed, 'paid', EMAIL_KEYS.paid);
 
     return { order: claimed, changed: true };
 };
@@ -393,6 +411,12 @@ const performRefund = async (order) => {
             }
         );
 
+        // Only a settled outcome is worth an email; pending says nothing yet.
+        if (status === 'succeeded' || status === 'failed') {
+            const fresh = await orderModel.findById(order._id);
+            if (fresh) queueOrderEmail(fresh, 'refund', EMAIL_KEYS.refund(status));
+        }
+
         return { status, adopted };
     } catch (error) {
         await orderModel.updateOne(
@@ -463,6 +487,12 @@ const applyRefundEvent = async (refund) => {
             },
         }
     );
+
+    // A replayed refund event computes the same key, so no second mail goes out.
+    if (status === 'succeeded' || status === 'failed') {
+        const fresh = await orderModel.findById(order._id);
+        if (fresh) queueOrderEmail(fresh, 'refund', EMAIL_KEYS.refund(status));
+    }
 };
 
 /** The fields that claim an order as cancelled and its refund as in flight. */
@@ -716,6 +746,8 @@ export const cancelOrder = asyncHandler(async (req, res) => {
         );
     }
 
+    queueOrderEmail(claimed, 'cancelled', EMAIL_KEYS.cancelled);
+
     await restorePromoUse(claimed);
     const { status: refundStatus } = await performRefund(claimed);
 
@@ -854,6 +886,8 @@ export const updateStatus = asyncHandler(async (req, res) => {
     );
 
     if (order && status === CANCELLED) {
+        queueOrderEmail(order, 'cancelled', EMAIL_KEYS.cancelled);
+
         await restorePromoUse(order);
         const { status: refundStatus } = await performRefund(order);
         const refunded = await orderModel.findById(order._id);
@@ -878,6 +912,10 @@ export const updateStatus = asyncHandler(async (req, res) => {
             `This order just moved to "${latest?.status}" elsewhere. Reload and try again.`
         );
     }
+
+    // The conditional write above succeeds once per transition, so one mail
+    // per status the order actually reached.
+    queueOrderEmail(order, 'status', EMAIL_KEYS.status(status));
 
     res.json({ success: true, message: 'Status updated', data: order });
 });

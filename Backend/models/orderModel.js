@@ -50,6 +50,15 @@ const orderSchema = new mongoose.Schema(
          */
         stripePaymentIntentId: { type: String, index: true },
 
+        /*
+         * Which notification emails this order has already sent, by key.
+         * Claimed with a conditional $addToSet, so a duplicate webhook, a
+         * Stripe retry or a double click cannot send the same mail twice --
+         * and released again if the send itself fails, so a later event can
+         * still deliver it.
+         */
+        emailsSent: { type: [String], default: [] },
+
         cancelledBy: { type: String, enum: ['customer', 'admin', null], default: null },
         /** Set in the same write that cancels, so a promo is given back once. */
         promoRestored: { type: Boolean, default: false },

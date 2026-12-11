@@ -42,6 +42,19 @@ export const config = {
         email: optional('ADMIN_EMAIL', ''),
         password: optional('ADMIN_PASSWORD', ''),
     },
+
+    /*
+     * All optional. An empty SMTP_HOST means mail is switched off rather than
+     * broken: the app boots and every send becomes a no-op.
+     */
+    smtp: {
+        host: optional('SMTP_HOST', ''),
+        port: Number(optional('SMTP_PORT', 587)),
+        secure: optional('SMTP_SECURE', 'false') === 'true',
+        user: optional('SMTP_USER', ''),
+        pass: optional('SMTP_PASS', ''),
+    },
+    mailFrom: optional('MAIL_FROM', ''),
 };
 
 export const isProd = config.env === 'production';

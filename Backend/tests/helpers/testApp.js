@@ -45,6 +45,16 @@ export const startTestApp = async () => {
     process.env.DELIVERY_FEE = '120';
 
     /*
+     * Rate limits raised out of the way: every request in a run comes from
+     * 127.0.0.1, so production limits would throttle the suite itself. A test
+     * that wants to prove a limiter trips sets these before calling, and these
+     * defaults do not overwrite it.
+     */
+    process.env.RATE_LIMIT_AUTH_MAX ??= '10000';
+    process.env.RATE_LIMIT_RESET_MAX ??= '10000';
+    process.env.RATE_LIMIT_API_MAX ??= '10000';
+
+    /*
      * Uploads go to a temporary folder for the duration of the run. Without
      * this, a test that posts an image would write into Backend/uploads and a
      * test of the delete path would unlink a real menu photo.
@@ -144,6 +154,69 @@ export const startTestApp = async () => {
         return refund;
     };
 
+    /*
+     * Mail stub. SMTP_HOST is set so the mailer is switched on, then
+     * nodemailer's factory is replaced before the app imports anything -- the
+     * mailer builds its transport lazily, so this is what it picks up.
+     *
+     * `mail.failWith` makes a send throw, which is how the tests check that a
+     * broken mail server cannot break a payment.
+     */
+    process.env.SMTP_HOST = 'smtp.test.invalid';
+    process.env.MAIL_FROM = 'orders@test.invalid';
+
+    const mail = {
+        sent: [],
+        failWith: null,
+        reset() {
+            this.sent.length = 0;
+            this.failWith = null;
+        },
+        /*
+         * Waits for queued sends to finish.
+         *
+         * A queued send is not just a microtask: it claims the email with a
+         * database write, sends, and on failure writes again to release the
+         * claim. So this waits on real timers rather than setImmediate ticks,
+         * and keeps waiting while anything is still arriving.
+         */
+        async settle({ quietMs = 60, maxMs = 2000 } = {}) {
+            const deadline = Date.now() + maxMs;
+            let lastCount = -1;
+            let stableSince = Date.now();
+
+            while (Date.now() < deadline) {
+                await new Promise((resolve) => setTimeout(resolve, 20));
+
+                if (this.sent.length !== lastCount) {
+                    lastCount = this.sent.length;
+                    stableSince = Date.now();
+                } else if (Date.now() - stableSince >= quietMs) {
+                    return;
+                }
+            }
+        },
+        of(subjectFragment) {
+            return this.sent.filter((message) => message.subject.includes(subjectFragment));
+        },
+    };
+
+    /*
+     * The ESM build specifically. nodemailer's exports map sends `import` to
+     * dist/esm and `require` to dist/cjs, and the mailer uses a bare import --
+     * so patching the CJS copy would leave the real SMTP factory in place.
+     */
+    const nodemailer = (await fromBackend('node_modules/nodemailer/dist/esm/nodemailer.js'))
+        .default;
+
+    nodemailer.createTransport = () => ({
+        sendMail: async (message) => {
+            if (mail.failWith) throw new Error(mail.failWith);
+            mail.sent.push(message);
+            return { messageId: `test-${mail.sent.length}` };
+        },
+    });
+
     const { createApp } = await fromBackend('app.js');
     const { connectDB } = await fromBackend('config/db.js');
     const mongoose = (await fromBackend('node_modules/mongoose/index.js')).default;
@@ -170,6 +243,7 @@ export const startTestApp = async () => {
         mongoose,
         sessions,
         refunds,
+        mail,
         stripeProbe,
         uploadDir,
         /** Filenames currently sitting in the temporary uploads directory. */
@@ -196,8 +270,11 @@ export const startTestApp = async () => {
 
 /** JSON request helper. Returns the status alongside the parsed body. */
 export const makeClient = (baseUrl) => {
-    const request = async (method, routePath, { body, token, form } = {}) => {
-        const headers = { ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+    const request = async (method, routePath, { body, token, form, headers: extra } = {}) => {
+        const headers = {
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...extra,
+        };
         let payload;
 
         if (form) {

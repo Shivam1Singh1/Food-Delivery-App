@@ -13,6 +13,8 @@ import PlaceOrder from './Pages/PlaceOrder/PlaceOrder';
 import Verify from './Pages/Verify/Verify';
 import MyOrders from './Pages/MyOrders/MyOrders';
 import NotFound from './Pages/NotFound/NotFound';
+import ForgotPassword from './Pages/ForgotPassword/ForgotPassword';
+import ResetPassword from './Pages/ResetPassword/ResetPassword';
 
 const App = () => {
   const [showLogin, setShowLogin] = useState(false);
@@ -65,6 +67,9 @@ const App = () => {
               </ProtectedRoute>
             }
           />
+          {/* Reached from an emailed link, so both are public. */}
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>

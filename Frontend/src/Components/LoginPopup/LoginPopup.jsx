@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import './LoginPopup.css';
 import { assets } from '../../assets/assets';
@@ -7,6 +8,7 @@ import useStore from '../../hooks/useStore';
 
 const LoginPopup = ({ setShowLogin }) => {
     const { setToken, setUser } = useStore();
+    const navigate = useNavigate();
     const [mode, setMode] = useState('Login');
     const [submitting, setSubmitting] = useState(false);
     const [data, setData] = useState({ name: '', email: '', password: '' });
@@ -128,6 +130,20 @@ const LoginPopup = ({ setShowLogin }) => {
                 <button type="submit" className="btn btn-primary btn-block" disabled={submitting}>
                     {submitting ? 'Please wait...' : isSignUp ? 'Create account' : 'Login'}
                 </button>
+
+                {!isSignUp && (
+                    <button
+                        type="button"
+                        className="login-forgot"
+                        onClick={() => {
+                            // Closing first, so the dialog is not left over the page.
+                            setShowLogin(false);
+                            navigate('/forgot-password');
+                        }}
+                    >
+                        Forgot your password?
+                    </button>
+                )}
 
                 <label className="login-popup-condition">
                     <input type="checkbox" required />
